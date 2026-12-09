@@ -51,10 +51,13 @@ sqlite3 ~/Library/Application\ Support/com.follow.clash/database.sqlite \
   "SELECT id, type, label, extend_type, script_id FROM profiles;"
 sqlite3 ~/Library/Application\ Support/com.follow.clash/database.sqlite \
   "SELECT id, label, last_update_time FROM scripts;"
+sqlite3 ~/Library/Application\ Support/com.follow.clash/database.sqlite \
+  "SELECT type, content, target, disabled FROM rules;"
 ```
 Note:
 - The target profile's `id` (its YAML is `profiles/<id>.yaml`).
 - Existing group names (`Proxies`, `Google`, `AI`, etc.) and any notice/info node patterns (`剩余流量`, `套餐到期`, `EMBY`, etc.) to exclude from transit candidates.
+- Any active custom rules in FlClash UI (**编辑全局规则** / `rules` table): under `extend_type = script`, UI global rules may not be merged into the generated `config.yaml`, so migrate enabled ones into `CUSTOM_TOP_RULES` in the script.
 
 ---
 
@@ -165,3 +168,5 @@ Verify:
 | High latency (~800ms+) on `🇺🇸美国静态住宅ISP` | `fallback` stuck on a slow/congested US node | Switch hidden transit group to `type: "url-test"` with `tolerance: 80` across all overseas nodes |
 | `curl: (16) Error in the HTTP2 framing layer` on trace check | Cloudflare HTTP/2 framing quirk with curl over proxy | Pass `--http1.1` to `curl` |
 | ChatGPT works in browser, Claude Code fails in terminal | System proxy active, TUN disabled, CLI ignores macOS system proxy | Enable FlClash `虚拟网卡 (TUN)` or export `http_proxy`/`https_proxy` |
+| Rules in FlClash UI **编辑全局规则** are enabled but hit `Match` / do not apply | Under `extend_type = script`, UI global rules may not merge into generated `config.yaml` (verify with `grep <pattern> config.yaml`) | Move those rules into `CUSTOM_TOP_RULES` at the top of the override script and restart FlClash |
+| Clicking **更新** on the FlClash dashboard | Re-fetches the airport YAML and automatically re-runs the bound override script | ISP node, `美国ISP` group, and rules are preserved; just confirm `美国ISP` still selects `🇺🇸美国静态住宅ISP` |

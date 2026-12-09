@@ -23,6 +23,9 @@ const INCLUDE_GOOGLE_SUITE = true;
 // 过滤机场订阅中的非代理信息节点与流媒体低倍节点
 const INFO_NODE_RE = /剩余流量|距离下次重置|套餐到期|过期时间|官网|客服|支持AI|EMBY|邀请/i;
 
+// 自定义高优先级规则（例如直连 IP/域名）。注意：启用 script 覆写时，FlClash UI「编辑全局规则」可能不会合并进最终 config.yaml，建议写在此处
+const CUSTOM_TOP_RULES = [];
+
 const AI_CORE_RULES = [
   // Anthropic / Claude / Claude Code
   "DOMAIN-SUFFIX,anthropic.com," + GROUP_US_ISP,
@@ -160,8 +163,10 @@ const main = (config) => {
   updatedGroups.splice(insertPos, 0, usIspGroup, hiddenTransitGroup);
   config["proxy-groups"] = updatedGroups;
 
-  // 4. 在规则最顶部插入专属分流规则（YouTube 仍保留在原分组，不消耗住宅 ISP 带宽）
-  const topRules = INCLUDE_GOOGLE_SUITE ? AI_CORE_RULES.concat(GOOGLE_AI_RULES) : AI_CORE_RULES;
+  // 4. 在规则最顶部插入自定义规则与专属分流规则（YouTube 仍保留在原分组，不消耗住宅 ISP 带宽）
+  const topRules = CUSTOM_TOP_RULES.concat(
+    INCLUDE_GOOGLE_SUITE ? AI_CORE_RULES.concat(GOOGLE_AI_RULES) : AI_CORE_RULES
+  );
   const existingRules = Array.isArray(config.rules) ? config.rules.slice() : [];
   const ruleSet = new Set(topRules);
   config.rules = topRules.concat(existingRules.filter((r) => !ruleSet.has(r)));
