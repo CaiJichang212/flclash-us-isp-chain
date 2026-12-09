@@ -1,0 +1,170 @@
+// FlClash 覆写脚本模板：海外前置自动择优 (url-test) + 美国静态住宅 ISP 链式代理
+// 使用方法：修改下方 US_ISP_CONFIG 中的 server / port / username / password 后绑定到订阅。
+
+const US_ISP_CONFIG = {
+  name: "🇺🇸美国静态住宅ISP",
+  type: "socks5", // 支持 "socks5" 或 "http"
+  server: "YOUR_ISP_SERVER_IP",
+  port: 20002,
+  username: "YOUR_USERNAME",
+  password: "YOUR_PASSWORD",
+  udp: true,
+};
+
+// 界面可见的唯一新策略组名称
+const GROUP_US_ISP = "美国ISP";
+// 界面隐藏的海外前置组名称（用于 dialer-proxy）
+const GROUP_TRANSIT_HIDDEN = "美国ISP-前置自动择优";
+// 前置组模式："url-test"（自动选延迟最低且稳定，推荐）或 "fallback"（固定优先级故障转移）
+const TRANSIT_MODE = "url-test";
+// 是否同时将 Google 全家桶（Google 策略组 + Gemini/Antigravity）路由到美国 ISP
+const INCLUDE_GOOGLE_SUITE = true;
+
+// 过滤机场订阅中的非代理信息节点与流媒体低倍节点
+const INFO_NODE_RE = /剩余流量|距离下次重置|套餐到期|过期时间|官网|客服|支持AI|EMBY|邀请/i;
+
+const AI_CORE_RULES = [
+  // Anthropic / Claude / Claude Code
+  "DOMAIN-SUFFIX,anthropic.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,claude.ai," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,claude.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,clau.de," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,claudeusercontent.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,claudemcpcontent.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,claudemcpclient.com," + GROUP_US_ISP,
+  "DOMAIN,servd-anthropic-website.b-cdn.net," + GROUP_US_ISP,
+  // OpenAI / ChatGPT / Codex
+  "DOMAIN-SUFFIX,openai.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,chatgpt.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,chatgpt.site," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,chat.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,oaistatic.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,oaistatsig.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,oaiusercontent.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,sora.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,ai.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,openai.com.cdn.cloudflare.net," + GROUP_US_ISP,
+  "DOMAIN,chatgpt.livekit.cloud," + GROUP_US_ISP,
+  "DOMAIN,o33249.ingest.sentry.io," + GROUP_US_ISP,
+  "DOMAIN,openai.qualtrics.com," + GROUP_US_ISP,
+];
+
+const GOOGLE_AI_RULES = [
+  // Google AI / Gemini / AI Studio / Antigravity / DeepMind / Labs
+  "DOMAIN-SUFFIX,gemini.google.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,aistudio.google.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,makersuite.google.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,generativelanguage.googleapis.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,alkalimakersuite-pa.clients6.google.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,geller-pa.googleapis.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,proactivebackend-pa.googleapis.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,ai.google.dev," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,deepmind.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,deepmind.google," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,labs.google," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,notebooklm.google," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,notebooklm.google.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,jules.google.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,antigravity.google," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,antigravity-pa.googleapis.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,cloudcode-pa.googleapis.com," + GROUP_US_ISP,
+  "DOMAIN-SUFFIX,daily-cloudcode-pa.googleapis.com," + GROUP_US_ISP,
+];
+
+const scoreTransitNode = (name) => {
+  const isHighMult = /高倍|3x|2x/i.test(name);
+  if (/🇺🇸|US|美国/i.test(name) && !isHighMult) return 10;
+  if (/🇯🇵|JP|日本/i.test(name) && !isHighMult) return 20;
+  if (/🇸🇬|SG|新加坡/i.test(name) && !isHighMult) return 30;
+  if (/🇹🇼|TW|台湾|🇲🇾|MY|马来/i.test(name) && !isHighMult) return 40;
+  if (/🇺🇸|US|美国/i.test(name)) return 50;
+  if (/🇯🇵|JP|日本/i.test(name)) return 60;
+  if (/🇸🇬.*IEPL|SG.*IEPL/i.test(name)) return 70;
+  if (/🇸🇬|SG|新加坡/i.test(name)) return 80;
+  if (/🇭🇰|HK|香港/i.test(name)) return 90;
+  return 100;
+};
+
+const main = (config) => {
+  const proxies = Array.isArray(config.proxies) ? config.proxies.slice() : [];
+  const realNodes = proxies
+    .map((p) => p && p.name)
+    .filter((n) => n && n !== US_ISP_CONFIG.name && !INFO_NODE_RE.test(n));
+
+  if (realNodes.length === 0) {
+    throw new Error("未在订阅中找到可用的海外前置节点");
+  }
+
+  const sortedTransitNodes = realNodes.slice().sort((a, b) => scoreTransitNode(a) - scoreTransitNode(b));
+
+  // 1. 注入美国静态住宅 ISP 节点（通过隐藏海外前置组链式拨号）
+  const ispProxy = {
+    name: US_ISP_CONFIG.name,
+    type: US_ISP_CONFIG.type,
+    server: US_ISP_CONFIG.server,
+    port: US_ISP_CONFIG.port,
+    username: US_ISP_CONFIG.username,
+    password: US_ISP_CONFIG.password,
+    "dialer-proxy": GROUP_TRANSIT_HIDDEN,
+  };
+  if (US_ISP_CONFIG.type === "socks5") {
+    ispProxy.udp = Boolean(US_ISP_CONFIG.udp);
+  }
+  config.proxies = proxies.filter((p) => p && p.name !== US_ISP_CONFIG.name).concat([ispProxy]);
+
+  // 2. 隐藏的海外前置自动择优 / 故障转移组
+  const hiddenTransitGroup = {
+    name: GROUP_TRANSIT_HIDDEN,
+    type: TRANSIT_MODE,
+    hidden: true,
+    url: "http://www.gstatic.com/generate_204",
+    interval: 300,
+    timeout: 3000,
+    lazy: false,
+    proxies: sortedTransitNodes,
+  };
+  if (TRANSIT_MODE === "url-test") {
+    hiddenTransitGroup.tolerance = 80;
+  }
+
+  const existingGroups = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"].slice() : [];
+  const hasProxiesGroup = existingGroups.some((g) => g && g.name === "Proxies");
+
+  // 3. 唯一可见新策略组（严禁反向引用 AI/Google，防止 ProxyGroup 循环引用报错）
+  const usIspProxies = [US_ISP_CONFIG.name];
+  if (hasProxiesGroup) {
+    usIspProxies.push("Proxies");
+  }
+  const backupNodes = sortedTransitNodes.filter((n) => /🇺🇸|US|🇸🇬|SG|🇯🇵|JP/i.test(n)).slice(0, 8);
+  const usIspGroup = {
+    name: GROUP_US_ISP,
+    type: "select",
+    proxies: usIspProxies.concat(backupNodes),
+  };
+
+  const customNames = new Set([GROUP_US_ISP, GROUP_TRANSIT_HIDDEN]);
+  const updatedGroups = existingGroups
+    .filter((g) => g && !customNames.has(g.name))
+    .map((g) => {
+      if ((INCLUDE_GOOGLE_SUITE && g.name === "Google") || g.name === "AI") {
+        const list = Array.isArray(g.proxies)
+          ? g.proxies.filter((n) => n !== GROUP_US_ISP && n !== US_ISP_CONFIG.name)
+          : [];
+        return Object.assign({}, g, { proxies: [GROUP_US_ISP, US_ISP_CONFIG.name].concat(list) });
+      }
+      return g;
+    });
+
+  const proxiesIdx = updatedGroups.findIndex((g) => g.name === "Proxies");
+  const insertPos = proxiesIdx >= 0 ? proxiesIdx + 1 : 0;
+  updatedGroups.splice(insertPos, 0, usIspGroup, hiddenTransitGroup);
+  config["proxy-groups"] = updatedGroups;
+
+  // 4. 在规则最顶部插入专属分流规则（YouTube 仍保留在原分组，不消耗住宅 ISP 带宽）
+  const topRules = INCLUDE_GOOGLE_SUITE ? AI_CORE_RULES.concat(GOOGLE_AI_RULES) : AI_CORE_RULES;
+  const existingRules = Array.isArray(config.rules) ? config.rules.slice() : [];
+  const ruleSet = new Set(topRules);
+  config.rules = topRules.concat(existingRules.filter((r) => !ruleSet.has(r)));
+
+  return config;
+};
