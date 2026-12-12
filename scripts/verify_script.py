@@ -85,7 +85,15 @@ def cmd_dry_run(args):
 
     print(f"PASS: ZERO CYCLES across {len(groups)} groups and {len(proxies)} proxies.")
     print("Chained ISP nodes:", json.dumps(isp_nodes, ensure_ascii=False))
-    print("Hidden transit groups:", json.dumps(hidden_groups, ensure_ascii=False))
+    print("Hidden groups:", json.dumps(hidden_groups, ensure_ascii=False))
+    if "美国ISP" in groups:
+        print("美国ISP members:", json.dumps(groups["美国ISP"].get("proxies", []), ensure_ascii=False))
+    for extra in ("🇺🇸美国ISP-自动容灾", "美国ISP-美国节点自动择优"):
+        if extra in groups:
+            print(
+                f"{extra} ({groups[extra].get('type')}):",
+                json.dumps(groups[extra].get("proxies", []), ensure_ascii=False),
+            )
     print("First 6 visible groups:", json.dumps(visible_groups[:6], ensure_ascii=False))
     print("Top 5 rules:", json.dumps(out.get("rules", [])[:5], ensure_ascii=False))
     return 0

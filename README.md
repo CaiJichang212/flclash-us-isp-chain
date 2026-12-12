@@ -1,49 +1,153 @@
-# FlClash 美国静态住宅 ISP 链式代理技能 (`flclash-us-isp-chain`)
+<div align="center">
+  <h1>FlClash US ISP Chain</h1>
+  <p>
+    <strong>面向 FlClash（Clash Meta / Mihomo）的美国静态住宅 ISP 链式代理自动化配置技能</strong>
+  </p>
+  <p>
+    <em>Automated overseas-transit + static residential US ISP chain proxy with two-tier auto-failover and US-only fallback for ChatGPT, Claude Code, Gemini, Antigravity &amp; Google.</em>
+  </p>
 
-一个面向 **FlClash（Clash Meta / Mihomo）** 的自动化配置技能，帮助你把**现有海外机场节点**与**美国静态住宅 ISP** 串成「链式代理」，实现**低延迟、干净 IP、防降智/封号**地使用 ChatGPT、Claude Code、Gemini、Antigravity 与 Google 全家桶。
+  <p>
+    <strong>简体中文</strong> | <a href="./README_EN.md">English</a>
+  </p>
 
----
+  <p>
+    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/releases"><img src="https://img.shields.io/badge/Version-v1.1-blue?style=flat-square" alt="Version" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License" /></a>
+    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/stargazers"><img src="https://img.shields.io/github/stars/CaiJichang212/flclash-us-isp-chain?style=flat-square&logo=github" alt="GitHub Stars" /></a>
+    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/network/members"><img src="https://img.shields.io/github/forks/CaiJichang212/flclash-us-isp-chain?style=flat-square&logo=git" alt="GitHub Forks" /></a>
+    <img src="https://img.shields.io/badge/FlClash-v0.9%2B-0ea5e9?style=flat-square" alt="FlClash" />
+    <img src="https://img.shields.io/badge/Mihomo-Chain%20Proxy-8b5cf6?style=flat-square" alt="Mihomo" />
+  </p>
 
-## 一、这个技能能解决什么问题？
-
-1. **绕过直连拒绝**：很多美国静态住宅 ISP 会拒绝中国大陆 IP 直连认证，通过海外节点中转（`dialer-proxy`）即可秒通。
-2. **自动选最快中转**：后台隐藏的 `url-test` 组会自动从机场海外节点里挑延迟最低、最稳定的节点做跳板，不用手动折腾。
-3. **极简界面、互不干扰**：FlClash 代理页只新增 **1 个可见分组「美国ISP」**；ChatGPT / Claude / Gemini / Antigravity / Google 走美国住宅 IP，YouTube 和普通外网仍走机场原节点，国内网站直连，不浪费住宅流量。
-4. **更新订阅不丢配置**：通过 FlClash 覆写脚本动态注入，以后更新机场订阅会自动保留链式代理配置。
-5. **自动防错校验**：内置脚本干跑与策略组环路检测，避免配置出错导致断网。
-
----
-
-## 二、配置前的准备工作
-
-开始前，请先确认已准备好以下 4 项：
-
-### 1. 预装应用与环境
-- **FlClash**（推荐 v0.9 及以上版本，macOS / Windows / Linux 均可）
-- **支持 Agent Skills 的 AI 工具**：如 Antigravity、Claude Code、Codex 等
-- **校验工具（推荐）**：`Node.js` 与 `Python 3`（用于执行 `verify_script.py` 干跑防环路检测；macOS 通常已自带 Python 3）
-
-### 2. 一份可用的机场订阅
-- 已在 FlClash 中导入并能正常联网的海外订阅（包含新加坡 / 日本 / 香港 / 美国等海外节点）。
-- FlClash 处于 **规则模式（Rule）**。
-
-### 3. 一条美国静态住宅 ISP 代理
-购买后请提前记录好以下信息：
-- **服务器地址与端口**：例如 `1.2.3.4:20002`
-- **认证账号与密码**：例如 `username` / `password`
-- **协议类型**：`SOCKS5`（推荐，支持 UDP）或 `HTTP`
-- **后台设置检查**：确认订单已生效，且**未开启仅限本机 IP 的白名单限制**（因为链式代理是通过机场海外节点去连 ISP 的）。
+  <p>
+    <a href="#features">核心特性</a> •
+    <a href="#architecture">架构与容灾</a> •
+    <a href="#benchmarks">方案对比</a> •
+    <a href="#quick-start">快速开始</a> •
+    <a href="#daily-usage">日常使用</a> •
+    <a href="#cli-reference">CLI 与目录</a> •
+    <a href="#releases">版本演进</a> •
+    <a href="#license">开源协议</a>
+  </p>
+</div>
 
 ---
 
-## 三、安装与使用（3 步完成）
+> **一句话定位**：将你现有的**海外机场节点（`dialer-proxy`）**与**美国静态住宅 ISP** 串成双层自动容灾链式代理 → 一键注入持久化 FlClash 覆写脚本 → 交付低延迟、纯净 IP、不断流且订阅更新不丢失的 AI & Google 专属路由。
 
-### 第 1 步：安装技能
-将整个 `flclash-us-isp-chain` 文件夹复制到全局技能目录：
+<a id="features"></a>
+## ✨ 核心特性
+
+- **双层自动容灾（v1.1 新增）**：
+  - **第一层（前置节点容灾）**：隐藏组 `美国ISP-前置自动择优`（`url-test` 全海外节点）自动挑选延迟最低的中转节点拨号住宅 ISP，绕过大陆直连拒绝（`SOCKS5 (1 1)` / `HTTP 414`）。
+  - **第二层（住宅 ISP 容灾）**：隐藏组 `🇺🇸美国ISP-自动容灾`（`fallback`，`timeout=5000ms` / `interval=180s` 防抖动）在住宅 ISP 正常时稳定走住宅 IP；连续超时不可用时自动无缝退化至隐藏组 `美国ISP-美国节点自动择优`（**仅美国节点**，含高倍节点），住宅 ISP 恢复后自动切回。
+- **纯净手动控制（v1.1 升级）**：面板仅新增 **1 个可见分组 `美国ISP`**，彻底移除非美国节点（`Proxies` / `JP` / `SG`），同时保留 **自动容灾**、**手动锁死住宅 ISP** 与 **全部纯美国节点（含高倍）** 自由切换。
+- **带宽与流量精准隔离**：ChatGPT、Claude / Claude Code、Gemini、Antigravity 与 Google 全家桶走 `美国ISP`；YouTube、GitHub、常规外网仍走原机场分组，国内流量直连，不浪费住宅 ISP 带宽。
+- **更新订阅永不丢失**：通过 FlClash 持久化 JavaScript 覆写脚本动态注入；内置 `CUSTOM_TOP_RULES` 承接脚本模式下的自定义高优先级规则。
+- **零环路防错校验**：内置 `verify_script.py` 离线 `dry-run`（全图 DFS 循环引用检测 + 成员纯净度核查）与 `verify-live` 实测出口 IP 校验。
+
+---
+
+<a id="architecture"></a>
+## 📐 架构与双层容灾链路
+
+```mermaid
+flowchart LR
+    AI["AI & Google 流量\nChatGPT / Claude / Gemini"] --> G["美国ISP\n(唯一可见 select)"]
+    G -->|"默认: 自动容灾"| FB["🇺🇸美国ISP-自动容灾\n(隐藏 fallback)"]
+    G -->|"手动锁死纯净IP"| ISP["🇺🇸美国静态住宅ISP\n(SOCKS5 / HTTP)"]
+    FB -->|"顺位 1: 健康优先"| ISP
+    FB -->|"顺位 2: 超时5s退化"| US["美国ISP-美国节点自动择优\n(隐藏 url-test, 仅US)"]
+    ISP -->|"dialer-proxy"| TR["美国ISP-前置自动择优\n(隐藏 url-test, 全海外)"]
+```
+
+---
+
+<a id="benchmarks"></a>
+## ⚡ 实战方案对比
+
+| 维度 | 手动直连 / 常规配置 | `flclash-us-isp-chain` v1.1 |
+| :--- | :--- | :--- |
+| **大陆直连住宅 ISP** | 常遇 `SOCKS5 (1 1)` / `HTTP 414` 拒绝认证 | 全海外 `url-test` 链式拨号，秒连且延迟低至 ~200ms |
+| **住宅 ISP 宕机/过期** | 直接断网或手动改规则，易误切香港/日本触发 AI 风控 | **自动退化至仅美国节点（含高倍）**，恢复后约 3 分钟自动切回 |
+| **高风控严格锁 IP** | 无法兼顾自动容灾与手动锁死 | `美国ISP` 内一键切换 `🇺🇸美国静态住宅ISP`，宁可断流也不换 IP |
+| **订阅更新维护** | 每次更新机场订阅都被覆盖，需重新手改 YAML | 绑定持久化 JS 覆写脚本，点击更新订阅自动重算保留 |
+| **配置防错与环路风险** | 易误配 `ProxyGroup` 循环引用导致内核启动失败 | 上线前强制 `dry-run` 全图 DFS 零环路校验 + 数据库自动备份 |
+
+---
+
+<a id="quick-start"></a>
+## 🚀 快速开始
+
+### 1. 环境准备
+- **FlClash**（推荐 `v0.9+`，macOS / Windows / Linux 均可）及一份正常可用的海外机场订阅（规则模式 `Rule`）。
+- **一条美国静态住宅 ISP 代理**：提前记下 `IP:端口`、账号密码、协议类型（推荐 `SOCKS5`，确认未开启仅限本机 IP 白名单）。
+- **支持 Agent Skills 的 AI 客户端**（Antigravity / Claude Code / Codex）与 `Node.js`、`Python 3`（用于 `verify_script.py` 校验）。
+
+### 2. 安装技能
+```bash
+git clone https://github.com/CaiJichang212/flclash-us-isp-chain.git ~/.agents/skills/flclash-us-isp-chain
+```
+
+### 3. 一句话让 AI 自动配置
+在 Antigravity / Claude Code 中发送以下指令（替换尖括号内容）：
+
+> 请使用 `flclash-us-isp-chain` 技能，帮我把 FlClash 的 `<你的订阅名>` 配置为海外前置 + 美国静态住宅 ISP 链式代理：地址 `<IP:端口>`，账号密码 `<账号|密码>`，协议 `SOCKS5`，分组取名「美国ISP」，让 ChatGPT、Claude Code、Gemini、Antigravity 和 Google 都走美国ISP。
+
+AI 将自动执行：探测配置 → 生成覆写脚本 → `dry-run` 零环路校验 → 备份 `database.sqlite` 并原子重启 FlClash（约 2–5 秒）→ `verify-live` 端到端出口验证。
+
+### 4. 终端 CLI 工具提示
+使用 **Claude Code** 等终端工具时，建议开启 FlClash **虚拟网卡（TUN）**；若仅开启系统代理，请在终端导出环境变量：
+```bash
+export http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890
+```
+
+---
+
+<a id="daily-usage"></a>
+## 🧭 日常使用与容灾状态判断
+
+- **核心选项区分**：
+  - **`🇺🇸美国ISP-自动容灾`（默认推荐）**：住宅 ISP 健康时走住宅 IP；连续超时 >5 秒自动退化至最快的普通美国节点，恢复后自动切回。
+  - **`🇺🇸美国静态住宅ISP`（严格锁 IP）**：手动点选后永久锁定住宅 ISP，故障时不退化，适合绑卡、申诉等高风控操作。
+  - **其余纯美国节点（含高倍节点）**：支持随时手动应急切换，确保任何情况下出口均为美国 IP。
+- **如何确认当前走的是住宅 ISP 还是普通美国节点**：
+  1. **FlClash「实时连接」**：查看 `claude.ai` / `chatgpt.com` / `google.com` 的连接链路，显示 `🇺🇸美国静态住宅ISP` 即住宅 IP，显示 `美国ISP-美国节点自动择优 → 🇺🇸US xx` 即已触发容灾退化。
+  2. **终端一行核验**：
+     ```bash
+     curl -s --http1.1 -x http://127.0.0.1:7890 https://claude.ai/cdn-cgi/trace | grep -E '^(ip|loc|colo)='
+     ```
+
+---
+
+<a id="cli-reference"></a>
+## 🔧 CLI 校验工具与目录结构
+
+<details>
+<summary><strong>点击展开：verify_script.py 子命令速查与目录树</strong></summary>
+
+| 子命令 | 关键参数 | 核心作用 |
+| :--- | :--- | :--- |
+| `dry-run` | `--profile <yaml> --script <js>` | Node 干跑覆写脚本，执行全图 DFS 零环路检测，并打印 `美国ISP` 及容灾组成员列表 |
+| `verify-live` | `--proxy http://127.0.0.1:7890 --expected-ip <ip>` | 通过本地代理实测 ChatGPT / Claude / Google / Gemini 连通性与带宽隔离 |
+
+示例命令：
+```bash
+python3 scripts/verify_script.py dry-run \
+  --profile "$HOME/Library/Application Support/com.follow.clash/profiles/<profile_id>.yaml" \
+  --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js"
+
+python3 scripts/verify_script.py verify-live \
+  --proxy http://127.0.0.1:7890 \
+  --expected-ip <YOUR_ISP_EXIT_IP>
+```
 
 ```text
-~/.agents/skills/flclash-us-isp-chain/
+flclash-us-isp-chain/
+├── LICENSE
 ├── README.md
+├── README_EN.md
 ├── SKILL.md
 ├── resources/
 │   └── us-isp-chain.template.js
@@ -51,30 +155,33 @@
     └── verify_script.py
 ```
 
-### 第 2 步：一句话让 AI 自动配置
-打开 Antigravity / Claude Code 等工具，直接发送类似下面的指令（把尖括号内容换成你自己的）：
-
-> 请使用 `flclash-us-isp-chain` 技能，帮我把 FlClash 的 `<你的订阅名>` 配置为海外前置 + 美国静态住宅 ISP 链式代理：  
-> 地址 `<IP:端口>`，账号密码 `<账号|密码>`，协议 `SOCKS5`，分组取名「美国ISP」，让 ChatGPT、Claude Code、Gemini、Antigravity 和 Google 都走美国ISP。
-
-AI 会自动完成：探测配置 → 生成覆写脚本 → 检测零循环 → 备份数据库并快速重启 FlClash（约 2~5 秒）→ 实测出口 IP。
-
-### 第 3 步：确认生效
-1. 打开 FlClash **仪表盘 → 服务状态** 刷新，看到 ChatGPT / Claude / Gemini / Google 的出站 IP 显示为你的美国静态住宅 IP 即成功。
-2. **终端使用 Claude Code 提示**：建议开启 FlClash 的 **虚拟网卡（TUN）**；如果只开系统代理，请在终端设置：
-   ```bash
-   export http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890
-   ```
+</details>
 
 ---
 
-## 四、日常怎么用？
+<a id="releases"></a>
+## 📈 版本演进
 
-- **平时只看前两个分组**：
-  - **`Proxies`**：管 YouTube、GitHub、Telegram 等日常海外流量。
-  - **`美国ISP`**：管 ChatGPT、Claude Code、Gemini、Antigravity、Google（默认已选中 `🇺🇸美国静态住宅ISP`）。
-- **ISP 临时故障怎么办**：在「美国ISP」分组里直接点选 `Proxies` 或其他备用节点，一键切换兜底，无需改代码。
-- **更换 ISP 账密怎么办**：修改 FlClash 覆写脚本顶部 `US_ISP_CONFIG` 里的 IP / 端口 / 账密后，重新加载订阅即可。
+| 版本 | 核心里程碑 |
+| :--- | :--- |
+| **`v1.1`** | 新增两层自动容灾（`🇺🇸美国ISP-自动容灾` `fallback` → `美国ISP-美国节点自动择优` 纯美国 `url-test`）；收紧 `美国ISP` 手动备选为仅美国节点（含高倍节点，移除 `Proxies`/`JP`/`SG`）；增强 `verify_script.py` 成员纯净度输出；重构中英双语 README 与 MIT `LICENSE` |
+| **`v1.0`** | 首个完整版本发布：实现全海外 `url-test` 前置链式拨号、`CUSTOM_TOP_RULES` 自定义高优先级规则、DFS 零环路校验与原子化 SQLite 绑定重启 |
+
+---
+
+## 🤝 安全提示与支持
+
+- 本仓库模板不包含任何个人 IP、账号、密码或订阅链接；请勿将真实凭据写入模板后公开提交。
+- 如果这个技能对你有帮助，欢迎点一颗 **Star ⭐** 支持持续迭代！
+
+[![Star History Chart](https://api.star-history.com/svg?repos=CaiJichang212/flclash-us-isp-chain&type=Date)](https://star-history.com/#CaiJichang212/flclash-us-isp-chain&Date)
+
+---
+
+<a id="license"></a>
+## 📄 开源协议
+
+本项目基于 [MIT License](./LICENSE) 协议开源。
 
 ---
 

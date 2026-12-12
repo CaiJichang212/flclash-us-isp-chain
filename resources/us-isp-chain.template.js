@@ -13,15 +13,23 @@ const US_ISP_CONFIG = {
 
 // 界面可见的唯一新策略组名称
 const GROUP_US_ISP = "美国ISP";
+// 界面隐藏的自动容灾组名称（住宅 ISP 优先，失效自动退化到纯美国节点）
+const GROUP_AUTO_FAILOVER = "🇺🇸美国ISP-自动容灾";
+// 界面隐藏的纯美国节点自动择优组（含高倍美国节点）
+const GROUP_US_BACKUP_AUTO = "美国ISP-美国节点自动择优";
 // 界面隐藏的海外前置组名称（用于 dialer-proxy）
 const GROUP_TRANSIT_HIDDEN = "美国ISP-前置自动择优";
 // 前置组模式："url-test"（自动选延迟最低且稳定，推荐）或 "fallback"（固定优先级故障转移）
 const TRANSIT_MODE = "url-test";
+// 是否启用“住宅 ISP -> 仅美国节点”自动容灾（设为 false 则仅保留手动切换）
+const ENABLE_US_AUTO_FAILOVER = true;
 // 是否同时将 Google 全家桶（Google 策略组 + Gemini/Antigravity）路由到美国 ISP
 const INCLUDE_GOOGLE_SUITE = true;
 
 // 过滤机场订阅中的非代理信息节点与流媒体低倍节点
 const INFO_NODE_RE = /剩余流量|距离下次重置|套餐到期|过期时间|官网|客服|支持AI|EMBY|邀请/i;
+// 严格匹配美国节点（含高倍美国节点，排除包含 us 子串的无关词）
+const US_NODE_RE = /🇺🇸|美国|(?<![A-Za-z])US(?![A-Za-z])/i;
 
 // 自定义高优先级规则（例如直连 IP/域名）。注意：启用 script 覆写时，FlClash UI「编辑全局规则」可能不会合并进最终 config.yaml，建议写在此处
 const CUSTOM_TOP_RULES = [];
@@ -99,6 +107,7 @@ const main = (config) => {
   }
 
   const sortedTransitNodes = realNodes.slice().sort((a, b) => scoreTransitNode(a) - scoreTransitNode(b));
+  const usOnlyNodes = sortedTransitNodes.filter((n) => US_NODE_RE.test(n));
 
   // 1. 注入美国静态住宅 ISP 节点（通过隐藏海外前置组链式拨号）
   const ispProxy = {
@@ -130,22 +139,52 @@ const main = (config) => {
     hiddenTransitGroup.tolerance = 80;
   }
 
-  const existingGroups = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"].slice() : [];
-  const hasProxiesGroup = existingGroups.some((g) => g && g.name === "Proxies");
-
-  // 3. 唯一可见新策略组（严禁反向引用 AI/Google，防止 ProxyGroup 循环引用报错）
-  const usIspProxies = [US_ISP_CONFIG.name];
-  if (hasProxiesGroup) {
-    usIspProxies.push("Proxies");
+  // 3. 隐藏的纯美国节点自动择优组（含高倍美国节点）+ 隐藏的自动容灾组（fallback）
+  const injectedHiddenGroups = [hiddenTransitGroup];
+  const usIspProxies = [];
+  if (ENABLE_US_AUTO_FAILOVER && usOnlyNodes.length > 0) {
+    const hiddenUsBackupGroup = {
+      name: GROUP_US_BACKUP_AUTO,
+      type: "url-test",
+      hidden: true,
+      url: "http://www.gstatic.com/generate_204",
+      interval: 300,
+      timeout: 3000,
+      tolerance: 80,
+      lazy: false,
+      proxies: usOnlyNodes,
+    };
+    const hiddenAutoFailoverGroup = {
+      name: GROUP_AUTO_FAILOVER,
+      type: "fallback",
+      hidden: true,
+      url: "http://www.gstatic.com/generate_204",
+      interval: 180,
+      timeout: 5000,
+      lazy: false,
+      proxies: [US_ISP_CONFIG.name, GROUP_US_BACKUP_AUTO],
+    };
+    usIspProxies.push(GROUP_AUTO_FAILOVER, US_ISP_CONFIG.name, ...usOnlyNodes);
+    injectedHiddenGroups.unshift(hiddenAutoFailoverGroup, hiddenUsBackupGroup);
+  } else {
+    usIspProxies.push(US_ISP_CONFIG.name, ...usOnlyNodes);
   }
-  const backupNodes = sortedTransitNodes.filter((n) => /🇺🇸|US|🇸🇬|SG|🇯🇵|JP/i.test(n)).slice(0, 8);
+
+  const existingGroups = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"].slice() : [];
+
+  // 4. 唯一可见新策略组（严禁反向引用 AI/Google，防止 ProxyGroup 循环引用报错）
   const usIspGroup = {
     name: GROUP_US_ISP,
     type: "select",
-    proxies: usIspProxies.concat(backupNodes),
+    proxies: usIspProxies,
   };
 
-  const customNames = new Set([GROUP_US_ISP, GROUP_TRANSIT_HIDDEN]);
+  const customNames = new Set([
+    GROUP_US_ISP,
+    GROUP_AUTO_FAILOVER,
+    GROUP_US_BACKUP_AUTO,
+    GROUP_TRANSIT_HIDDEN,
+  ]);
   const updatedGroups = existingGroups
     .filter((g) => g && !customNames.has(g.name))
     .map((g) => {
@@ -160,7 +199,7 @@ const main = (config) => {
 
   const proxiesIdx = updatedGroups.findIndex((g) => g.name === "Proxies");
   const insertPos = proxiesIdx >= 0 ? proxiesIdx + 1 : 0;
-  updatedGroups.splice(insertPos, 0, usIspGroup, hiddenTransitGroup);
+  updatedGroups.splice(insertPos, 0, usIspGroup, ...injectedHiddenGroups);
   config["proxy-groups"] = updatedGroups;
 
   // 4. 在规则最顶部插入自定义规则与专属分流规则（YouTube 仍保留在原分组，不消耗住宅 ISP 带宽）

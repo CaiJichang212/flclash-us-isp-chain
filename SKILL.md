@@ -18,9 +18,12 @@ Configure FlClash to route AI & Google traffic (ChatGPT, Claude Code, Gemini, An
 ```text
 ChatGPT / Claude Code / Gemini / Antigravity / Google
   └─► Top Rules / Google Group
-        └─► [ 美国ISP ]  (1 visible select group; default: 🇺🇸美国静态住宅ISP)
-              └─► dialer-proxy ─► [ 美国ISP-前置自动故障转移 ]  (hidden url-test group)
-                                    └─► Lowest-latency healthy overseas node ─► US ISP ─► Target
+        └─► [ 美国ISP ]  (1 visible select group; default: 🇺🇸美国ISP-自动容灾)
+              ├─► 🇺🇸美国ISP-自动容灾  (hidden fallback; timeout=5000ms, interval=180s)
+              │     ├─► 1st: 🇺🇸美国静态住宅ISP ─► dialer-proxy ─► [ 美国ISP-前置自动择优 ] (hidden url-test, all overseas)
+              │     └─► 2nd: [ 美国ISP-美国节点自动择优 ] (hidden url-test, US-only incl. high-multiplier)
+              ├─► 🇺🇸美国静态住宅ISP  (manual strict lock: no auto-degrade)
+              └─► All US subscription nodes (manual switch, US-only incl. high-multiplier)
 ```
 
 - **Why chained (`dialer-proxy`)**: Many static residential ISP servers reject direct Mainland China connections (`SOCKS5 (1 1)` / `HTTP 414 Proxy Authentication Failed`), while authenticating immediately when dialed from an overseas transit node.
@@ -70,8 +73,9 @@ Copy [resources/us-isp-chain.template.js](./resources/us-isp-chain.template.js) 
   - Recommended (`url-test`): `interval: 300`, `timeout: 3000`, `tolerance: 80`, `lazy: false`, containing all real overseas nodes (not limited to US, so low-latency HK/SG/JP IEPL nodes can drastically cut total latency).
   - Alternative (`fallback`): use if the user prefers fixed node order with zero mid-session switching.
 - **Visible group** (`美国ISP`, `type: select`):
-  - First item (default): `🇺🇸美国静态住宅ISP`
-  - Backup items: `Proxies` + top overseas nodes
+  - First item (default when `ENABLE_US_AUTO_FAILOVER = true`): `🇺🇸美国ISP-自动容灾` (`hidden: true`, `type: fallback`, `interval: 180`, `timeout: 5000` to resist brief jitter), which prioritizes `🇺🇸美国静态住宅ISP` and automatically degrades to hidden `美国ISP-美国节点自动择优` (`url-test` across **US-only** nodes including high-multiplier US nodes) if the residential ISP fails.
+  - Second item: `🇺🇸美国静态住宅ISP` (manual strict lock to residential IP with zero auto-degrade).
+  - Remaining manual backup items: strictly **US-only** subscription nodes (matching `/🇺🇸|美国|(?<![A-Za-z])US(?![A-Za-z])/i`, including high-multiplier US nodes; no `Proxies`, `JP`, or `SG`).
 - **CRITICAL — Avoid ProxyGroup Loops**:
   - If you add `美国ISP` into existing `Google` or `AI` groups, **NEVER** put `Google` or `AI` inside `美国ISP`'s `proxies` list! Otherwise Mihomo aborts loading with `loop is detected in ProxyGroup`.
 - **Rule placement**:
@@ -124,7 +128,7 @@ cur.execute(
 cur.execute("SELECT selected_map FROM profiles WHERE id=?", (profile_id,))
 row = cur.fetchone()
 sm = json.loads(row[0]) if row and row[0] else {}
-sm["美国ISP"] = "🇺🇸美国静态住宅ISP"
+sm["美国ISP"] = "🇺🇸美国ISP-自动容灾"
 sm["Google"] = "美国ISP"  # include when routing Google suite through US ISP
 cur.execute(
     "UPDATE profiles SET extend_type=?, script_id=?, selected_map=? WHERE id=?",
