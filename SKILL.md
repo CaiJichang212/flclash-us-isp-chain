@@ -10,21 +10,24 @@ description: >-
   or dedicated US ISP routing in FlClash.
 ---
 
-# FlClash Static Residential US ISP Chain Proxy (v1.2)
+# FlClash Static Residential US ISP Chain Proxy (v1.3)
 
-Configure, diagnose, recover, and persistently guard FlClash to route AI & Google traffic (ChatGPT, Claude Code, Gemini, Antigravity, Google suite) through a **static residential US ISP proxy** chained behind overseas subscription nodes (`dialer-proxy`), using a persistent JS override script, unified pure-stdlib CLI (`scripts/flclash_ctl.py`), and an out-of-tree macOS LaunchAgent persistence vault (`~/.config/flclash-persist/`).
+Configure, diagnose, recover, and persistently guard FlClash to route AI & Google traffic (ChatGPT, Claude Code, Gemini, Antigravity, Google Auth/Billing & suite) through a **static residential US ISP proxy** chained behind **multi-tier trans-Pacific overseas transit pools (`dialer-proxy`)** with end-to-end HTTP CONNECT + SOCKS5 dual-stack `url-test` optimization, a unified pure-stdlib CLI (`scripts/flclash_ctl.py`), and an out-of-tree macOS LaunchAgent persistence vault (`~/.config/flclash-persist/`).
 
 ## Architecture Overview
 
 ```text
-ChatGPT / Claude Code / Gemini / Antigravity / Google
-  └─► Top Rules / Google Group
+ChatGPT / Claude Code / Gemini / Antigravity (all backends) / Google Auth & Billing
+  └─► Top Rules (QUIC UDP 443 REJECT + Core Rules + geosite-google/ai -> 美国ISP)
         └─► [ 美国ISP ]  (1 visible select group; default: 🇺🇸美国ISP-自动容灾)
-              ├─► 🇺🇸美国ISP-自动容灾  (hidden fallback; timeout=5000ms, interval=180s)
-              │     ├─► 1st: 🇺🇸美国静态住宅ISP ─► dialer-proxy ─► [ 美国ISP-前置自动择优 ] (hidden url-test, all overseas)
-              │     └─► 2nd: [ 美国ISP-美国节点自动择优 ] (hidden url-test, US-only incl. high-multiplier)
-              ├─► 🇺🇸美国静态住宅ISP  (manual strict lock: no auto-degrade)
-              └─► All US subscription nodes (manual switch, US-only incl. high-multiplier)
+              ├─► 🇺🇸美国ISP-自动容灾  (hidden fallback; https:// probe, timeout=5000ms)
+              │     ├─► 1st: 🇺🇸美国静态住宅ISP-HTTP最优   (end-to-end https url-test, 1-RTT HTTP CONNECT across 6 trans-Pacific tiers + optional CUSTOM_VPS_TRANSIT)
+              │     ├─► 2nd: 🇺🇸美国静态住宅ISP-SOCKS5最优 (end-to-end https url-test, 3-RTT SOCKS5 across Hy2 / HK-IEPL / HK-CN2 / JP / TW / US)
+              │     └─► 3rd: [ 美国ISP-美国节点自动择优 ]  (hidden url-test, US-only incl. high-multiplier)
+              ├─► 🇺🇸美国静态住宅ISP-HTTP最优    (manual strict lock: HTTP CONNECT end-to-end best)
+              ├─► 🇺🇸美国静态住宅ISP-SOCKS5最优  (manual strict lock: SOCKS5 end-to-end best, no auto-degrade)
+              ├─► 🇺🇸美国静态住宅ISP             (legacy single-transit SOCKS5 compatibility entry)
+              └─► All US subscription nodes      (manual switch, US-only incl. high-multiplier)
 ```
 
 - **Why chained (`dialer-proxy`)**: Many static residential ISP servers reject direct Mainland China connections (`SOCKS5 [1, 1]` / `HTTP 414`), while authenticating immediately when dialed from an overseas transit node.
@@ -162,5 +165,6 @@ python3 scripts/flclash_ctl.py guard uninstall
 | **`FLC-E07`** | `probe-isp` is `OK`, but `verify-live` shows airport IP | `美国ISP` selected a non-ISP node or fallback latched | Confirm `selected_map["美国ISP"]` is `🇺🇸美国ISP-自动容灾`. |
 | **`FLC-E08`** | `dry-run` fails (cycle / dangling ref / placeholder / non-US leak) | Mutual `ProxyGroup` reference or unedited template | Fix script before touching FlClash (`install`/`guard` refuse to proceed until `dry-run` exits `0`). |
 | **`FLC-E09`** | Sandbox `Operation not permitted`, `FlClashSocket` hang, or `ip-api.com` timeout | Tooling / environment trap | Use `BypassSandbox: true`, never `curl` `FlClashSocket`, rely on `flclash_ctl.py` (`ipinfo.io` + `--http1.1`). |
+| **`FLC-E10`** | `🇺🇸美国静态住宅ISP-HTTP最优` times out (~3000ms `<EOF>`) while `SOCKS5最优` works | Airport exit servers enable outbound plaintext HTTP sniffing/auditing (`destOverride: http`), hijacking `HTTP CONNECT` | Keep `🇺🇸美国ISP-自动容灾` (auto-falls through to `SOCKS5最优` cleanly) or configure `CUSTOM_VPS_TRANSIT` with a self-hosted US West VPS to unlock 1-RTT `HTTP CONNECT`. |
 
-> **CLI Tool Reminder**: For **Claude Code** or terminal tools, keep FlClash **TUN / 虚拟网卡** enabled or export `http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890`.
+> **TUN & QUIC Best Practice**: For **Antigravity** (Go language server / gRPC) and **Claude Code**, keep FlClash **TUN / 虚拟网卡 ON and System Proxy OFF** (avoid dual-enabling on macOS), and retain the top rule `AND,((DST-PORT,443),(NETWORK,UDP)),REJECT` to prevent QUIC stalls and UDP fallback leaks.

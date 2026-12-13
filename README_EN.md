@@ -12,7 +12,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/releases"><img src="https://img.shields.io/badge/Version-v1.2-blue?style=flat-square" alt="Version" /></a>
+    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/releases"><img src="https://img.shields.io/badge/Version-v1.3-blue?style=flat-square" alt="Version" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License" /></a>
     <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/stargazers"><img src="https://img.shields.io/github/stars/CaiJichang212/flclash-us-isp-chain?style=flat-square&logo=github" alt="GitHub Stars" /></a>
     <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/network/members"><img src="https://img.shields.io/github/forks/CaiJichang212/flclash-us-isp-chain?style=flat-square&logo=git" alt="GitHub Forks" /></a>
@@ -39,10 +39,12 @@
 <a id="features"></a>
 ## ✨ Key Features
 
-- **Two-Tier Automatic Failover (New in v1.1)**:
-  - **Tier 1 (Transit failover)**: Hidden `url-test` group (`美国ISP-前置自动择优`) continuously picks the lowest-latency healthy overseas node to dial your residential ISP, bypassing direct Mainland China rejections (`SOCKS5 (1 1)` / `HTTP 414`).
-  - **Tier 2 (Residential ISP failover)**: Hidden `fallback` group (`🇺🇸美国ISP-自动容灾`, `timeout=5000ms` / `interval=180s` anti-flapping) prioritizes `🇺🇸美国静态住宅ISP` and automatically degrades to a hidden **US-only** `url-test` pool (`美国ISP-美国节点自动择优`, including high-multiplier US nodes) if the residential ISP goes down, switching back automatically upon recovery.
-- **Clean US-Only Manual Control (Upgraded in v1.1)**: Exposes only **1 visible group (`美国ISP`)** with zero non-US clutter (`Proxies` / `JP` / `SG` removed), letting you choose between **Auto-Failover**, **Strict Residential ISP Lock**, or any **US subscription node (including high-multiplier)**.
+- **Multi-Tier End-to-End HTTP CONNECT + SOCKS5 Dual-Stack Optimization (New in v1.3)**:
+  - Splits trans-Pacific transit nodes into **6 independent tiers** (`Hy2` / `HK-IEPL` / `HK-CN2` / `JP` / `TW` / `US`, excluding detour regions) and runs **true end-to-end `https://www.gstatic.com/generate_204` `url-test` probes** through the residential ISP, cutting real cold-connection latency by **19%–46%**.
+  - **Three-Tier Auto-Failover**: `🇺🇸美国ISP-自动容灾` cascades **`HTTP最优 (1-RTT) → SOCKS5最优 (3-RTT end-to-end best) → US-only backup`**, automatically bypassing airports that intercept outbound plaintext `HTTP CONNECT` while pre-wiring an optional **`CUSTOM_VPS_TRANSIT`** slot for self-hosted US West VPS transit.
+- **Zero Dual-Country Split & Full Antigravity Coverage (Upgraded in v1.3)**:
+  - Adds all 5 commonly missed Antigravity/Google AI domains (`daily-cloudcode-pa.sandbox.googleapis.com`, `cloudaicompanion.googleapis.com`, `antigravity-unleash.goog`, `antigravity.googleapis.com`, `aiplatform.googleapis.com`) plus Google Auth/Billing (`accounts.google.com`, `payments.google.com`, `one.google.com`, etc.), rewrites `geosite-google` / `geosite-category-ai` directly to `美国ISP`, and prepends `AND,((DST-PORT,443),(NETWORK,UDP)),REJECT` to eliminate QUIC drops and HTTP-outbound UDP fallback leaks.
+- **Clean US-Only Manual Control (Upgraded in v1.1)**: Exposes only **1 visible group (`美国ISP`)** with zero non-US clutter (`Proxies` / `JP` / `SG` removed), letting you choose between **Auto-Failover**, **HTTP最优**, **SOCKS5最优**, **Legacy Strict Lock**, or any **US subscription node (including high-multiplier)**.
 - **Strict Bandwidth Isolation**: Routes ChatGPT, Claude / Claude Code, Gemini, Antigravity, and Google through `美国ISP` while keeping YouTube, GitHub, general overseas traffic, and domestic traffic on their original groups.
 - **Subscription-Update Proof**: Deployed as a persistent FlClash JavaScript override script with `CUSTOM_TOP_RULES` support so subscription refreshes never wipe your setup.
 - **Cleaner-Proof Persistence Vault & Auto-Heal Guard (New in v1.2)**: Out-of-tree vault at `~/.config/flclash-persist/` (`0700`/`0600`, isolated from `~/Library/Caches` cleaners) + zero-polling macOS `LaunchAgent` (`database.sqlite` / `database.sqlite-wal` / `scripts/`) with WAL-safe `sqlite3.backup()`, lossless UI rule syncing, and `dry-run`-gated self-healing.
@@ -69,7 +71,7 @@ flowchart LR
 <a id="benchmarks"></a>
 ## ⚡ Comparison
 
-| Dimension | Manual / Direct Setup | `flclash-us-isp-chain` v1.2 |
+| Dimension | Manual / Direct Setup | `flclash-us-isp-chain` v1.3 |
 | :--- | :--- | :--- |
 | **Direct ISP auth from CN** | Often rejected (`SOCKS5 (1 1)` / `HTTP 414`) | Chained via fastest overseas `url-test` transit (~200ms) |
 | **Residential ISP outage** | Hard outage or manual switch risking HK/JP geo-blocks | **Auto-degrades to US-only nodes (incl. high-multiplier)**; `verify-live` flags `DEGRADED_US_FALLBACK` + auto-probes SOCKS5 auth |
@@ -188,6 +190,7 @@ flclash-us-isp-chain/
 
 | Version | Highlights |
 | :--- | :--- |
+| **`v1.3`** | 6-tier trans-Pacific end-to-end HTTP CONNECT + SOCKS5 dual-stack `url-test` (`Hy2` / `HK-IEPL` / `HK-CN2` / `JP` / `TW` / `US`, cutting real cold-connection latency by 19%–46%); 3-tier failover (`HTTP最优 → SOCKS5最优 → US-only backup`) + optional `CUSTOM_VPS_TRANSIT` slot; complete Antigravity (5 newly added domains) & Google Auth/Billing unification (`geosite-google`/`geosite-category-ai` rewrite) eliminating dual-country splits; default top QUIC UDP 443 `REJECT` rule & `FLC-E10` airport HTTP-sniffing diagnostic code |
 | **`v1.2`** | Modular pure-stdlib CLI `scripts/flclash_ctl.py` (`diagnose` / `probe-isp` / `install` / `restore` / `guard`, backward-compatible with `verify_script.py`); out-of-tree persistence vault (`~/.config/flclash-persist/`) + macOS `LaunchAgent` (`sqlite3.backup()`, `database.sqlite-wal`, `dry-run` heal gate, lossless UI rule sync); 3-state `verify-live` + strict HTTP checks + automatic `ipinfo.io` ASN & SOCKS5/HTTP auth probe; fixed `scoreTransitNode` word-boundary regex & flexible group matching; standardized `FLC-E01`..`FLC-E09` diagnostic matrix |
 | **`v1.1`** | Two-tier auto-failover (`fallback` → US-only `url-test` incl. high-multiplier US nodes); US-only manual backup list (removed `Proxies`/`JP`/`SG`); enhanced `verify_script.py` group inspection; revamped bilingual READMEs and MIT `LICENSE` |
 | **`v1.0`** | Initial release: overseas `url-test` transit chain, `CUSTOM_TOP_RULES` support, DFS cycle verification, and atomic FlClash SQLite binding |
