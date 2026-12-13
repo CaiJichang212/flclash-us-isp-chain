@@ -32,7 +32,10 @@ const INFO_NODE_RE = /剩余流量|距离下次重置|套餐到期|过期时间|
 const US_NODE_RE = /🇺🇸|美国|(?<![A-Za-z])US(?![A-Za-z])/i;
 
 // 自定义高优先级规则（例如直连 IP/域名）。注意：启用 script 覆写时，FlClash UI「编辑全局规则」可能不会合并进最终 config.yaml，建议写在此处
-const CUSTOM_TOP_RULES = [];
+const CUSTOM_TOP_RULES = [
+  // BEGIN:SYNCED_UI_RULES
+  // END:SYNCED_UI_RULES
+];
 
 const AI_CORE_RULES = [
   // Anthropic / Claude / Claude Code
@@ -84,15 +87,15 @@ const GOOGLE_AI_RULES = [
 
 const scoreTransitNode = (name) => {
   const isHighMult = /高倍|3x|2x/i.test(name);
-  if (/🇺🇸|US|美国/i.test(name) && !isHighMult) return 10;
-  if (/🇯🇵|JP|日本/i.test(name) && !isHighMult) return 20;
-  if (/🇸🇬|SG|新加坡/i.test(name) && !isHighMult) return 30;
-  if (/🇹🇼|TW|台湾|🇲🇾|MY|马来/i.test(name) && !isHighMult) return 40;
-  if (/🇺🇸|US|美国/i.test(name)) return 50;
-  if (/🇯🇵|JP|日本/i.test(name)) return 60;
-  if (/🇸🇬.*IEPL|SG.*IEPL/i.test(name)) return 70;
-  if (/🇸🇬|SG|新加坡/i.test(name)) return 80;
-  if (/🇭🇰|HK|香港/i.test(name)) return 90;
+  if (US_NODE_RE.test(name) && !isHighMult) return 10;
+  if (/🇯🇵|(?<![A-Za-z])JP(?![A-Za-z])|日本/i.test(name) && !isHighMult) return 20;
+  if (/🇸🇬|(?<![A-Za-z])SG(?![A-Za-z])|新加坡/i.test(name) && !isHighMult) return 30;
+  if (/🇹🇼|(?<![A-Za-z])TW(?![A-Za-z])|台湾|🇲🇾|(?<![A-Za-z])MY(?![A-Za-z])|马来/i.test(name) && !isHighMult) return 40;
+  if (US_NODE_RE.test(name)) return 50;
+  if (/🇯🇵|(?<![A-Za-z])JP(?![A-Za-z])|日本/i.test(name)) return 60;
+  if (/🇸🇬.*IEPL|(?<![A-Za-z])SG.*IEPL/i.test(name)) return 70;
+  if (/🇸🇬|(?<![A-Za-z])SG(?![A-Za-z])|新加坡/i.test(name)) return 80;
+  if (/🇭🇰|(?<![A-Za-z])HK(?![A-Za-z])|香港/i.test(name)) return 90;
   return 100;
 };
 
@@ -167,6 +170,9 @@ const main = (config) => {
     usIspProxies.push(GROUP_AUTO_FAILOVER, US_ISP_CONFIG.name, ...usOnlyNodes);
     injectedHiddenGroups.unshift(hiddenAutoFailoverGroup, hiddenUsBackupGroup);
   } else {
+    if (ENABLE_US_AUTO_FAILOVER && usOnlyNodes.length === 0 && typeof console !== "undefined") {
+      console.warn("[flclash-us-isp-chain] No US subscription nodes matched US_NODE_RE; auto-failover group skipped.");
+    }
     usIspProxies.push(US_ISP_CONFIG.name, ...usOnlyNodes);
   }
 
@@ -185,10 +191,12 @@ const main = (config) => {
     GROUP_US_BACKUP_AUTO,
     GROUP_TRANSIT_HIDDEN,
   ]);
+  const AI_GROUP_RE = /^(?:🤖\s*)?(?:AI|OpenAI|ChatGPT)$/i;
+  const GOOGLE_GROUP_RE = /^(?:🇬🇧\s*|🇺🇸\s*|🔎\s*)?Google$/i;
   const updatedGroups = existingGroups
     .filter((g) => g && !customNames.has(g.name))
     .map((g) => {
-      if ((INCLUDE_GOOGLE_SUITE && g.name === "Google") || g.name === "AI") {
+      if ((INCLUDE_GOOGLE_SUITE && GOOGLE_GROUP_RE.test(g.name)) || AI_GROUP_RE.test(g.name)) {
         const list = Array.isArray(g.proxies)
           ? g.proxies.filter((n) => n !== GROUP_US_ISP && n !== US_ISP_CONFIG.name)
           : [];

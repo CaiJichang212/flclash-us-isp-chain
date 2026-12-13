@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.user.flclash-us-isp-guard</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PYTHON_BIN__</string>
+    <string>__CLI_PATH__</string>
+    <string>guard</string>
+    <string>run</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>WatchPaths</key>
+  <array>
+    <string>__CLASH_DIR__/database.sqlite</string>
+    <string>__CLASH_DIR__/database.sqlite-wal</string>
+    <string>__CLASH_DIR__/scripts</string>
+  </array>
+  <key>ThrottleInterval</key>
+  <integer>15</integer>
+  <key>StandardOutPath</key>
+  <string>__PERSIST_DIR__/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__PERSIST_DIR__/launchd.err.log</string>
+</dict>
+</plist>

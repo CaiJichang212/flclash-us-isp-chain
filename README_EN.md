@@ -12,7 +12,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/releases"><img src="https://img.shields.io/badge/Version-v1.1-blue?style=flat-square" alt="Version" /></a>
+    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/releases"><img src="https://img.shields.io/badge/Version-v1.2-blue?style=flat-square" alt="Version" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License" /></a>
     <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/stargazers"><img src="https://img.shields.io/github/stars/CaiJichang212/flclash-us-isp-chain?style=flat-square&logo=github" alt="GitHub Stars" /></a>
     <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/network/members"><img src="https://img.shields.io/github/forks/CaiJichang212/flclash-us-isp-chain?style=flat-square&logo=git" alt="GitHub Forks" /></a>
@@ -45,7 +45,9 @@
 - **Clean US-Only Manual Control (Upgraded in v1.1)**: Exposes only **1 visible group (`美国ISP`)** with zero non-US clutter (`Proxies` / `JP` / `SG` removed), letting you choose between **Auto-Failover**, **Strict Residential ISP Lock**, or any **US subscription node (including high-multiplier)**.
 - **Strict Bandwidth Isolation**: Routes ChatGPT, Claude / Claude Code, Gemini, Antigravity, and Google through `美国ISP` while keeping YouTube, GitHub, general overseas traffic, and domestic traffic on their original groups.
 - **Subscription-Update Proof**: Deployed as a persistent FlClash JavaScript override script with `CUSTOM_TOP_RULES` support so subscription refreshes never wipe your setup.
-- **Zero-Cycle Verification Built In**: Ships with `verify_script.py` for offline Node `dry-run` (full DFS cycle check + group purity inspection) and `verify-live` exit-IP validation.
+- **Cleaner-Proof Persistence Vault & Auto-Heal Guard (New in v1.2)**: Out-of-tree vault at `~/.config/flclash-persist/` (`0700`/`0600`, isolated from `~/Library/Caches` cleaners) + zero-polling macOS `LaunchAgent` (`database.sqlite` / `database.sqlite-wal` / `scripts/`) with WAL-safe `sqlite3.backup()`, lossless UI rule syncing, and `dry-run`-gated self-healing.
+- **Unified CLI & Silent-Fallback Detection (New in v1.2)**: Pure-stdlib `scripts/flclash_ctl.py` (`diagnose` / `dry-run` / `probe-isp` / `verify-live` / `install` / `restore` / `guard`) with 3-state live verdicts (`RESIDENTIAL_ISP` / `DEGRADED_US_FALLBACK` / `NON_US_LEAK`), automatic `ipinfo.io` ASN comparison, and direct/chained SOCKS5/HTTP auth probing to isolate upstream `FLC-E04` auth failures immediately.
+- **Zero-Cycle Verification Built In**: Ships with `flclash_ctl.py` (with 100% backward-compatible `verify_script.py` wrapper) for offline Node `dry-run` (DFS cycle check, dangling refs, placeholder rejection, US-only purity) and strict HTTP-code `verify-live` checks.
 
 ---
 
@@ -67,13 +69,13 @@ flowchart LR
 <a id="benchmarks"></a>
 ## ⚡ Comparison
 
-| Dimension | Manual / Direct Setup | `flclash-us-isp-chain` v1.1 |
+| Dimension | Manual / Direct Setup | `flclash-us-isp-chain` v1.2 |
 | :--- | :--- | :--- |
 | **Direct ISP auth from CN** | Often rejected (`SOCKS5 (1 1)` / `HTTP 414`) | Chained via fastest overseas `url-test` transit (~200ms) |
-| **Residential ISP outage** | Hard outage or manual switch risking HK/JP geo-blocks | **Auto-degrades to US-only nodes (incl. high-multiplier)** and recovers automatically |
+| **Residential ISP outage** | Hard outage or manual switch risking HK/JP geo-blocks | **Auto-degrades to US-only nodes (incl. high-multiplier)**; `verify-live` flags `DEGRADED_US_FALLBACK` + auto-probes SOCKS5 auth |
 | **High-risk strict IP lock** | Hard to balance uptime vs strict residential IP | One-click switch to `🇺🇸美国静态住宅ISP` inside `美国ISP` for zero IP hopping |
-| **Subscription refresh** | Manual YAML edits wiped on every update | Persistent JS override automatically re-applied on every refresh |
-| **Loop & config safety** | Easy to introduce `ProxyGroup` cycles | Mandatory `dry-run` DFS cycle check + SQLite backup before restart |
+| **Cache cleaners / UI rule drift** | Cleaners or UI global-rule edits reset `extend_type` to `standard`, wiping groups | **Out-of-tree vault + LaunchAgent auto-heal**, WAL-safe backups, lossless UI rule sync |
+| **Loop & config safety** | Easy to introduce `ProxyGroup` cycles or leave placeholders | Mandatory `dry-run` gate (0 cycles, 0 dangling refs, 0 placeholders) before install/heal |
 
 ---
 
@@ -125,22 +127,32 @@ export http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890
 ## 🔧 CLI Validator & Project Layout
 
 <details>
-<summary><strong>Expand: verify_script.py commands and directory tree</strong></summary>
+<summary><strong>Expand: flclash_ctl.py commands and directory tree (v1.2)</strong></summary>
 
 | Subcommand | Key Flags | Purpose |
 | :--- | :--- | :--- |
-| `dry-run` | `--profile <yaml> --script <js>` | Runs the override script in Node, performs full DFS cycle checks, and prints `美国ISP` & failover group members |
-| `verify-live` | `--proxy http://127.0.0.1:7890 --expected-ip <ip>` | Verifies live ChatGPT / Claude / Google / Gemini routing and general traffic isolation |
+| `diagnose` | `[--profile-label <name>] [--json]` | Single-shot 5-layer read-only check (process, SQLite drift + backup diff, script & unsynced rules, cleaner logs, guard status) |
+| `dry-run` | `--profile <yaml> --script <js>` | Runs override JS in Node with DFS cycle check, dangling-ref, placeholder rejection, and US-only purity checks |
+| `probe-isp` | `--script <js> [--via-proxy http://127.0.0.1:7890]` | Reads local `0600` script (never `--password` CLI flag) and probes direct & chained SOCKS5/HTTP auth |
+| `verify-live` | `--proxy http://127.0.0.1:7890 [--script <js>]` | Strict HTTP-code + isolation check with 3-state verdict and automatic `ipinfo.io` ASN + `probe-isp` on mismatch |
+| `install` | `--profile-label <name> --script <js> [--defer-restart]` | WAL-safe backup → lossless UI rule sync → mandatory `dry-run` gate → atomic SQLite bind & restart |
+| `restore` | `[--persist-dir ~/.config/flclash-persist]` | One-click restore of missing script and `script`-mode binding from persistence vault |
+| `guard` | `install \| uninstall \| status \| run \| backup \| pause \| resume` | Manage `~/.config/flclash-persist/` vault and macOS `LaunchAgent` auto-heal guard |
+
+> Backward compatibility: `scripts/verify_script.py` remains intact as a thin wrapper delegating `dry-run` and `verify-live` to `flclash_ctl.py`.
 
 Example usage:
 ```bash
-python3 scripts/verify_script.py dry-run \
-  --profile "$HOME/Library/Application Support/com.follow.clash/profiles/<profile_id>.yaml" \
+# 1. Single-shot 5-layer diagnostics
+python3 scripts/flclash_ctl.py diagnose
+
+# 2. Live verification (with automatic ASN diff & SOCKS5 auth probe on mismatch)
+python3 scripts/flclash_ctl.py verify-live \
+  --proxy http://127.0.0.1:7890 \
   --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js"
 
-python3 scripts/verify_script.py verify-live \
-  --proxy http://127.0.0.1:7890 \
-  --expected-ip <YOUR_ISP_EXIT_IP>
+# 3. Install persistence vault & macOS LaunchAgent guard
+python3 scripts/flclash_ctl.py guard install --profile-label "<profile_name>"
 ```
 
 ```text
@@ -150,9 +162,21 @@ flclash-us-isp-chain/
 ├── README_EN.md
 ├── SKILL.md
 ├── resources/
+│   ├── launchd.guard.plist.template
 │   └── us-isp-chain.template.js
 └── scripts/
-    └── verify_script.py
+    ├── flclash_ctl.py
+    ├── verify_script.py
+    └── flclash_ctl/
+        ├── __init__.py
+        ├── cli.py
+        ├── diagnose.py
+        ├── dry_run.py
+        ├── env.py
+        ├── guard.py
+        ├── installer.py
+        ├── live_check.py
+        └── probe.py
 ```
 
 </details>
@@ -164,6 +188,7 @@ flclash-us-isp-chain/
 
 | Version | Highlights |
 | :--- | :--- |
+| **`v1.2`** | Modular pure-stdlib CLI `scripts/flclash_ctl.py` (`diagnose` / `probe-isp` / `install` / `restore` / `guard`, backward-compatible with `verify_script.py`); out-of-tree persistence vault (`~/.config/flclash-persist/`) + macOS `LaunchAgent` (`sqlite3.backup()`, `database.sqlite-wal`, `dry-run` heal gate, lossless UI rule sync); 3-state `verify-live` + strict HTTP checks + automatic `ipinfo.io` ASN & SOCKS5/HTTP auth probe; fixed `scoreTransitNode` word-boundary regex & flexible group matching; standardized `FLC-E01`..`FLC-E09` diagnostic matrix |
 | **`v1.1`** | Two-tier auto-failover (`fallback` → US-only `url-test` incl. high-multiplier US nodes); US-only manual backup list (removed `Proxies`/`JP`/`SG`); enhanced `verify_script.py` group inspection; revamped bilingual READMEs and MIT `LICENSE` |
 | **`v1.0`** | Initial release: overseas `url-test` transit chain, `CUSTOM_TOP_RULES` support, DFS cycle verification, and atomic FlClash SQLite binding |
 

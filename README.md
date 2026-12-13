@@ -12,7 +12,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/releases"><img src="https://img.shields.io/badge/Version-v1.1-blue?style=flat-square" alt="Version" /></a>
+    <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/releases"><img src="https://img.shields.io/badge/Version-v1.2-blue?style=flat-square" alt="Version" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License" /></a>
     <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/stargazers"><img src="https://img.shields.io/github/stars/CaiJichang212/flclash-us-isp-chain?style=flat-square&logo=github" alt="GitHub Stars" /></a>
     <a href="https://github.com/CaiJichang212/flclash-us-isp-chain/network/members"><img src="https://img.shields.io/github/forks/CaiJichang212/flclash-us-isp-chain?style=flat-square&logo=git" alt="GitHub Forks" /></a>
@@ -45,7 +45,9 @@
 - **纯净手动控制（v1.1 升级）**：面板仅新增 **1 个可见分组 `美国ISP`**，彻底移除非美国节点（`Proxies` / `JP` / `SG`），同时保留 **自动容灾**、**手动锁死住宅 ISP** 与 **全部纯美国节点（含高倍）** 自由切换。
 - **带宽与流量精准隔离**：ChatGPT、Claude / Claude Code、Gemini、Antigravity 与 Google 全家桶走 `美国ISP`；YouTube、GitHub、常规外网仍走原机场分组，国内流量直连，不浪费住宅 ISP 带宽。
 - **更新订阅永不丢失**：通过 FlClash 持久化 JavaScript 覆写脚本动态注入；内置 `CUSTOM_TOP_RULES` 承接脚本模式下的自定义高优先级规则。
-- **零环路防错校验**：内置 `verify_script.py` 离线 `dry-run`（全图 DFS 循环引用检测 + 成员纯净度核查）与 `verify-live` 实测出口 IP 校验。
+- **防清理持久化保险箱与自愈守护（v1.2 新增）**：独立持久化目录 `~/.config/flclash-persist/`（`0700`/`0600` 权限，脱离 `~/Library/Caches` 防 Tencent Lemon 等清理工具误伤）+ macOS `LaunchAgent` 零轮询监听（`database.sqlite` / `database.sqlite-wal` / `scripts/`），自动 WAL 安全备份、无损同步 UI 全局规则并在模式漂移时通过 `dry-run` 门禁自愈恢复。
+- **一体化 CLI 与静默容灾透视（v1.2 新增）**：内置纯标准库 `scripts/flclash_ctl.py`（`diagnose` / `dry-run` / `probe-isp` / `verify-live` / `install` / `restore` / `guard`），提供三态实测判定（`RESIDENTIAL_ISP` / `DEGRADED_US_FALLBACK` / `NON_US_LEAK`），遇出口 IP 偏差时自动触发 `ipinfo.io` ASN 对比与直连/链式 SOCKS5/HTTP 握手探针，快速区分配置问题与上游 ISP 鉴权失效（`FLC-E04`）。
+- **零环路防错校验**：内置 `flclash_ctl.py`（并 100% 向后兼容 `verify_script.py`）离线 `dry-run`（全图 DFS 循环引用、悬空引用、未替换占位符与纯美国成员校验）与 `verify-live` 严格状态码实测。
 
 ---
 
@@ -67,13 +69,13 @@ flowchart LR
 <a id="benchmarks"></a>
 ## ⚡ 实战方案对比
 
-| 维度 | 手动直连 / 常规配置 | `flclash-us-isp-chain` v1.1 |
+| 维度 | 手动直连 / 常规配置 | `flclash-us-isp-chain` v1.2 |
 | :--- | :--- | :--- |
 | **大陆直连住宅 ISP** | 常遇 `SOCKS5 (1 1)` / `HTTP 414` 拒绝认证 | 全海外 `url-test` 链式拨号，秒连且延迟低至 ~200ms |
-| **住宅 ISP 宕机/过期** | 直接断网或手动改规则，易误切香港/日本触发 AI 风控 | **自动退化至仅美国节点（含高倍）**，恢复后约 3 分钟自动切回 |
+| **住宅 ISP 宕机/过期** | 直接断网或手动改规则，易误切香港/日本触发 AI 风控 | **自动退化至仅美国节点（含高倍）**，`verify-live` 自动识别 `DEGRADED_US_FALLBACK` + SOCKS5 探针定位根因 |
 | **高风控严格锁 IP** | 无法兼顾自动容灾与手动锁死 | `美国ISP` 内一键切换 `🇺🇸美国静态住宅ISP`，宁可断流也不换 IP |
-| **订阅更新维护** | 每次更新机场订阅都被覆盖，需重新手改 YAML | 绑定持久化 JS 覆写脚本，点击更新订阅自动重算保留 |
-| **配置防错与环路风险** | 易误配 `ProxyGroup` 循环引用导致内核启动失败 | 上线前强制 `dry-run` 全图 DFS 零环路校验 + 数据库自动备份 |
+| **清理工具 / UI 规则漂移** | 清理缓存或编辑 UI 全局规则导致 `extend_type` 退回 `standard`、策略组消失 | **独立保险箱 + LaunchAgent 自动监听**，无损同步 UI 规则、WAL 安全备份并自愈恢复 |
+| **配置防错与环路风险** | 易误配 `ProxyGroup` 循环引用或占位符导致内核启动失败 | 上线/自愈前强制 `dry-run`（零环路 + 零悬空引用 + 零占位符）门禁 |
 
 ---
 
@@ -125,22 +127,32 @@ export http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890
 ## 🔧 CLI 校验工具与目录结构
 
 <details>
-<summary><strong>点击展开：verify_script.py 子命令速查与目录树</strong></summary>
+<summary><strong>点击展开：flclash_ctl.py 子命令速查与目录树（v1.2）</strong></summary>
 
 | 子命令 | 关键参数 | 核心作用 |
 | :--- | :--- | :--- |
-| `dry-run` | `--profile <yaml> --script <js>` | Node 干跑覆写脚本，执行全图 DFS 零环路检测，并打印 `美国ISP` 及容灾组成员列表 |
-| `verify-live` | `--proxy http://127.0.0.1:7890 --expected-ip <ip>` | 通过本地代理实测 ChatGPT / Claude / Google / Gemini 连通性与带宽隔离 |
+| `diagnose` | `[--profile-label <name>] [--json]` | 单命令 5 层只读巡检（进程、SQLite 漂移与备份 diff、脚本与未同步规则、清理日志、守护状态） |
+| `dry-run` | `--profile <yaml> --script <js>` | Node 干跑覆写脚本，执行 DFS 零环路、悬空引用、占位符与纯美国成员校验 |
+| `probe-isp` | `--script <js> [--via-proxy http://127.0.0.1:7890]` | 直接从本地 `0600` 脚本读取配置，测试直连与链式 SOCKS5/HTTP 握手鉴权（不经命令行传密码） |
+| `verify-live` | `--proxy http://127.0.0.1:7890 [--script <js>]` | 严格 HTTP 状态码与带宽隔离校验，输出三态结论并在 IP 偏差时自动触发 ASN 对比与 `probe-isp` |
+| `install` | `--profile-label <name> --script <js> [--defer-restart]` | WAL 安全备份 → 无损同步 UI 规则 → 强制 `dry-run` 门禁 → 原子写库与重启 FlClash |
+| `restore` | `[--persist-dir ~/.config/flclash-persist]` | 从持久化保险箱一键恢复缺失脚本与 `script` 模式绑定 |
+| `guard` | `install \| uninstall \| status \| run \| backup \| pause \| resume` | 管理 `~/.config/flclash-persist/` 保险箱与 macOS `LaunchAgent` 自动守护 |
+
+> 兼容提示：`scripts/verify_script.py` 仍完整保留并委托给 `flclash_ctl.py`，原有 `dry-run` / `verify-live` 命令零改动兼容。
 
 示例命令：
 ```bash
-python3 scripts/verify_script.py dry-run \
-  --profile "$HOME/Library/Application Support/com.follow.clash/profiles/<profile_id>.yaml" \
+# 1. 一键 5 层全量诊断
+python3 scripts/flclash_ctl.py diagnose
+
+# 2. 端到端实测（含自动 ASN 对比与上游 SOCKS5 探针）
+python3 scripts/flclash_ctl.py verify-live \
+  --proxy http://127.0.0.1:7890 \
   --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js"
 
-python3 scripts/verify_script.py verify-live \
-  --proxy http://127.0.0.1:7890 \
-  --expected-ip <YOUR_ISP_EXIT_IP>
+# 3. 部署持久化保险箱与 macOS LaunchAgent 自动守护
+python3 scripts/flclash_ctl.py guard install --profile-label "<你的订阅名>"
 ```
 
 ```text
@@ -150,9 +162,21 @@ flclash-us-isp-chain/
 ├── README_EN.md
 ├── SKILL.md
 ├── resources/
+│   ├── launchd.guard.plist.template
 │   └── us-isp-chain.template.js
 └── scripts/
-    └── verify_script.py
+    ├── flclash_ctl.py
+    ├── verify_script.py
+    └── flclash_ctl/
+        ├── __init__.py
+        ├── cli.py
+        ├── diagnose.py
+        ├── dry_run.py
+        ├── env.py
+        ├── guard.py
+        ├── installer.py
+        ├── live_check.py
+        └── probe.py
 ```
 
 </details>
@@ -164,6 +188,7 @@ flclash-us-isp-chain/
 
 | 版本 | 核心里程碑 |
 | :--- | :--- |
+| **`v1.2`** | 新增纯标准库模块化 CLI `scripts/flclash_ctl.py`（`diagnose` / `probe-isp` / `install` / `restore` / `guard`，兼容 `verify_script.py`）；新增独立持久化保险箱 `~/.config/flclash-persist/` 与 macOS `LaunchAgent` 监听（WAL 安全备份、`database.sqlite-wal`、`dry-run` 门禁、无损同步 UI 规则）；`verify-live` 升级三态判定 + 严格 HTTP 状态码 + 自动 `ipinfo.io` ASN/SOCKS5 探针；修复模板 `scoreTransitNode` 正则词边界与灵活策略组匹配；沉淀 `FLC-E01`..`FLC-E09` 标准诊断矩阵 |
 | **`v1.1`** | 新增两层自动容灾（`🇺🇸美国ISP-自动容灾` `fallback` → `美国ISP-美国节点自动择优` 纯美国 `url-test`）；收紧 `美国ISP` 手动备选为仅美国节点（含高倍节点，移除 `Proxies`/`JP`/`SG`）；增强 `verify_script.py` 成员纯净度输出；重构中英双语 README 与 MIT `LICENSE` |
 | **`v1.0`** | 首个完整版本发布：实现全海外 `url-test` 前置链式拨号、`CUSTOM_TOP_RULES` 自定义高优先级规则、DFS 零环路校验与原子化 SQLite 绑定重启 |
 

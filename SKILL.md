@@ -1,17 +1,18 @@
 ---
 name: flclash-us-isp-chain
 description: >-
-  Configure FlClash (Clash Meta / Mihomo) with a chained proxy combining an
-  existing airport subscription's overseas nodes (dialer-proxy) and a static
-  residential US ISP proxy (SOCKS5/HTTP) for low-latency, clean-IP access to
-  ChatGPT, Claude Code, Gemini, Antigravity, and Google services. Use this skill
-  whenever a user asks to set up a static residential ISP proxy, chain proxy
-  (链式代理 / 落地机), or dedicated US ISP routing in FlClash.
+  Configure, diagnose, recover, and persist FlClash (Clash Meta / Mihomo) with a
+  chained proxy combining an existing airport subscription's overseas nodes
+  (dialer-proxy) and a static residential US ISP proxy (SOCKS5/HTTP) for
+  low-latency, clean-IP access to ChatGPT, Claude Code, Gemini, Antigravity, and
+  Google services. Use this skill whenever a user asks to set up, troubleshoot,
+  restore, or harden a static residential ISP proxy, chain proxy (链式代理 / 落地机),
+  or dedicated US ISP routing in FlClash.
 ---
 
-# FlClash Static Residential US ISP Chain Proxy
+# FlClash Static Residential US ISP Chain Proxy (v1.2)
 
-Configure FlClash to route AI & Google traffic (ChatGPT, Claude Code, Gemini, Antigravity, Google suite) through a **static residential US ISP proxy** chained behind the user's existing overseas subscription nodes (`dialer-proxy`), using a persistent JavaScript override script so subscription updates never wipe the setup.
+Configure, diagnose, recover, and persistently guard FlClash to route AI & Google traffic (ChatGPT, Claude Code, Gemini, Antigravity, Google suite) through a **static residential US ISP proxy** chained behind overseas subscription nodes (`dialer-proxy`), using a persistent JS override script, unified pure-stdlib CLI (`scripts/flclash_ctl.py`), and an out-of-tree macOS LaunchAgent persistence vault (`~/.config/flclash-persist/`).
 
 ## Architecture Overview
 
@@ -26,151 +27,140 @@ ChatGPT / Claude Code / Gemini / Antigravity / Google
               └─► All US subscription nodes (manual switch, US-only incl. high-multiplier)
 ```
 
-- **Why chained (`dialer-proxy`)**: Many static residential ISP servers reject direct Mainland China connections (`SOCKS5 (1 1)` / `HTTP 414 Proxy Authentication Failed`), while authenticating immediately when dialed from an overseas transit node.
-- **Minimal UI**: Exposes only **1 new visible group** (`美国ISP`); the overseas transit selector is marked `hidden: true`.
-- **Bandwidth isolation**: YouTube, domestic traffic, and general overseas traffic remain on their original groups (`YouTube`, `DIRECT`, `Proxies`) instead of consuming residential ISP bandwidth.
-- **Zero-secret sharing**: Never hardcode or echo real user credentials, IPs, or subscription URLs in shared templates or chat logs.
+- **Why chained (`dialer-proxy`)**: Many static residential ISP servers reject direct Mainland China connections (`SOCKS5 [1, 1]` / `HTTP 414`), while authenticating immediately when dialed from an overseas transit node.
+- **Minimal UI & US-only purity**: Exposes only **1 visible group** (`美国ISP`); all hidden transit/failover groups use `hidden: true`; manual backups are strictly US-only.
+- **Zero-secret guarantee**: Never hardcode or echo real user credentials, IPs, or subscription URLs in shared templates, CLI flags (`--password` is forbidden; `probe-isp` reads directly from the local `0600` JS file), or chat logs.
 
 ---
 
-## Step-by-Step Workflow
+## Agent Execution & Tooling Guardrails (Read First)
 
-### Step 1: Gather Inputs & Inspect FlClash Environment
-
-Collect from the user:
-1. Static residential ISP details: `server`, `port`, `username`, `password`, `type` (`socks5` or `http`), and target group name (default: `美国ISP`).
-2. Target FlClash profile label (e.g., `bigme`).
-3. Scope preference: AI-only (ChatGPT + Claude) or AI + Google suite (Gemini, Antigravity, Google).
-4. Transit preference: lowest-latency `url-test` across all overseas nodes (recommended, default) vs fixed-priority `fallback`.
-
-Locate FlClash's data directory:
-- **macOS**: `~/Library/Application Support/com.follow.clash/`
-- **Windows**: `%APPDATA%\com.follow.clash\`
-- **Linux**: `~/.local/share/com.follow.clash/`
-
-Inspect `database.sqlite` and the target profile YAML (without printing subscription URLs or proxy passwords):
-```bash
-sqlite3 ~/Library/Application\ Support/com.follow.clash/database.sqlite \
-  "SELECT id, type, label, extend_type, script_id FROM profiles;"
-sqlite3 ~/Library/Application\ Support/com.follow.clash/database.sqlite \
-  "SELECT id, label, last_update_time FROM scripts;"
-sqlite3 ~/Library/Application\ Support/com.follow.clash/database.sqlite \
-  "SELECT type, content, target, disabled FROM rules;"
-```
-Note:
-- The target profile's `id` (its YAML is `profiles/<id>.yaml`).
-- Existing group names (`Proxies`, `Google`, `AI`, etc.) and any notice/info node patterns (`剩余流量`, `套餐到期`, `EMBY`, etc.) to exclude from transit candidates.
-- Any active custom rules in FlClash UI (**编辑全局规则** / `rules` table): under `extend_type = script`, UI global rules may not be merged into the generated `config.yaml`, so migrate enabled ones into `CUSTOM_TOP_RULES` in the script.
+1. **macOS Sandbox Preflight (`FLC-E09`)**: Commands accessing `~/Library/Application Support/com.follow.clash/`, `~/Library/Logs/`, or `launchctl` are blocked by standard sandbox mode (`Operation not permitted`). Pass `BypassSandbox: true` on the **first** `flclash_ctl.py` call to avoid wasted retries.
+2. **Never Probe `/tmp/FlClashSocket_*.sock`**: It is FlClash's internal Dart↔Core IPC socket, **not** a Mihomo HTTP REST API (`external-controller-unix` is empty). Running `curl --unix-socket /tmp/FlClashSocket_*.sock` hangs indefinitely.
+3. **Use `ipinfo.io`, Never `ip-api.com`**: Plain-HTTP `ip-api.com` frequently times out over shared airport proxies. Always use `https://ipinfo.io/<ip>/json` (`--max-time 5`)—handled automatically by `flclash_ctl.py verify-live`.
+4. **`curl -4 -x` Proxy-Hop Caveat**: `curl -4 -x http://127.0.0.1:7890` only constrains the local TCP hop to `127.0.0.1`; the remote proxy can still exit over IPv6. Use `flclash_ctl.py verify-live` and `probe-isp` for authoritative egress verification.
+5. **Single-Shot CLI Over Fragmented Shell Calls**: Always use `scripts/flclash_ctl.py` (`diagnose`, `dry-run`, `install`, `restore`, `verify-live`, `probe-isp`, `guard`) instead of ad-hoc multi-turn `python3 -c` snippets.
 
 ---
 
-### Step 2: Generate the Persistent Override Script
+## Workflow 1: Greenfield Setup (New Configuration)
 
-Copy [resources/us-isp-chain.template.js](./resources/us-isp-chain.template.js) to `<FlClashDataDir>/scripts/<script_id>.js` (e.g., `390000000000000001.js`) and fill in `US_ISP_CONFIG`:
-
-- `dialer-proxy` on the injected ISP node points to the hidden transit group (`美国ISP-前置自动故障转移`).
-- **Hidden transit group** (`hidden: true`):
-  - Recommended (`url-test`): `interval: 300`, `timeout: 3000`, `tolerance: 80`, `lazy: false`, containing all real overseas nodes (not limited to US, so low-latency HK/SG/JP IEPL nodes can drastically cut total latency).
-  - Alternative (`fallback`): use if the user prefers fixed node order with zero mid-session switching.
-- **Visible group** (`美国ISP`, `type: select`):
-  - First item (default when `ENABLE_US_AUTO_FAILOVER = true`): `🇺🇸美国ISP-自动容灾` (`hidden: true`, `type: fallback`, `interval: 180`, `timeout: 5000` to resist brief jitter), which prioritizes `🇺🇸美国静态住宅ISP` and automatically degrades to hidden `美国ISP-美国节点自动择优` (`url-test` across **US-only** nodes including high-multiplier US nodes) if the residential ISP fails.
-  - Second item: `🇺🇸美国静态住宅ISP` (manual strict lock to residential IP with zero auto-degrade).
-  - Remaining manual backup items: strictly **US-only** subscription nodes (matching `/🇺🇸|美国|(?<![A-Za-z])US(?![A-Za-z])/i`, including high-multiplier US nodes; no `Proxies`, `JP`, or `SG`).
-- **CRITICAL — Avoid ProxyGroup Loops**:
-  - If you add `美国ISP` into existing `Google` or `AI` groups, **NEVER** put `Google` or `AI` inside `美国ISP`'s `proxies` list! Otherwise Mihomo aborts loading with `loop is detected in ProxyGroup`.
-- **Rule placement**:
-  - Prepend ChatGPT / OpenAI / Codex / Anthropic / Claude Code / Gemini / AI Studio / Antigravity / DeepMind / NotebookLM rules to the **top** of `config.rules` so they match before `geosite-category-ai` or `MATCH`.
-  - Keep `RULE-SET,geosite-youtube,YouTube` ahead of `geosite-google` so YouTube stays on the subscription's normal node.
+1. **Collect inputs**: ISP `server`, `port`, `username`, `password`, `type` (`socks5` or `http`), target profile label (e.g. `bigme`), scope (`INCLUDE_GOOGLE_SUITE`), and transit mode (`url-test` recommended vs `fallback`).
+2. **Inspect environment in 1 call**:
+   ```bash
+   python3 scripts/flclash_ctl.py diagnose --profile-label "<label>"
+   ```
+3. **Prepare override script**: Copy [resources/us-isp-chain.template.js](./resources/us-isp-chain.template.js) to `<FlClashDataDir>/scripts/<script_id>.js` (e.g. `390000000000000001.js`), fill in `US_ISP_CONFIG`, and `chmod 600`.
+4. **Dry-run gate** (enforces syntax, 0 cycles, 0 dangling refs, 0 unreplaced placeholders, US-only purity):
+   ```bash
+   python3 scripts/flclash_ctl.py dry-run \
+     --profile "$HOME/Library/Application Support/com.follow.clash/profiles/<profile_id>.yaml" \
+     --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js"
+   ```
+5. **Atomic install & restart** (WAL-safe `sqlite3.backup()`, lossless UI `rules` sync into `CUSTOM_TOP_RULES`, `dry-run` gate, `pkill -TERM -x FlClash`, transactional SQLite bind, relaunch; pass `--defer-restart` to avoid interrupting an active cloud agent turn until ready):
+   ```bash
+   python3 scripts/flclash_ctl.py install \
+     --profile-label "<label>" \
+     --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js" \
+     --script-id 390000000000000001
+   ```
+6. **End-to-end live verification** (3-state verdict: `RESIDENTIAL_ISP` vs `DEGRADED_US_FALLBACK` vs `NON_US_LEAK`, strict HTTP `204`/`200` checks, bandwidth isolation, plus automatic `ipinfo.io` ASN comparison + `probe-isp` on mismatch):
+   ```bash
+   python3 scripts/flclash_ctl.py verify-live \
+     --proxy http://127.0.0.1:7890 \
+     --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js"
+   ```
+7. **Enable persistence guard** (Workflow 4 below).
 
 ---
 
-### Step 3: Dry-Run & Cycle-Check Before Touching FlClash
+## Workflow 2: Single-Shot Diagnosis (`diagnose` & `probe-isp`)
 
-**Always** run [scripts/verify_script.py](./scripts/verify_script.py) `dry-run` against the target profile YAML before modifying `database.sqlite` or restarting FlClash:
+Whenever the user reports that `美国ISP` disappeared, rules stopped matching, or AI egress IP is wrong:
 
 ```bash
-python3 scripts/verify_script.py dry-run \
-  --profile "$HOME/Library/Application Support/com.follow.clash/profiles/<profile_id>.yaml" \
-  --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js"
-```
+# 1. Inspect all 5 layers (process, SQLite drift + backup diff, script & unsynced rules, cleaner logs, persistence guard)
+python3 scripts/flclash_ctl.py diagnose
 
-Confirm:
-- `node` executes `main(config)` with exit code `0`.
-- Full DFS check reports **ZERO cycles** across all `proxy-groups` and `dialer-proxy` references.
-- Expected visible groups, hidden transit group, and top rules are present.
-
----
-
-### Step 4: Atomically Bind Script & Fast-Restart FlClash
-
-> **Important**: Stopping FlClash briefly interrupts network access for cloud AI agents. Always back up `database.sqlite` first, then run quit → SQLite update → relaunch in **one atomic command** (~2–5s downtime).
-
-On macOS (`osascript quit` may be cancelled by FlClash's tray behavior, so use `pkill -TERM -x FlClash`):
-
-```bash
-CLASH_DIR="$HOME/Library/Application Support/com.follow.clash"
-cp "$CLASH_DIR/database.sqlite" "$CLASH_DIR/backups/database.sqlite.bak.$(date +%Y%m%d_%H%M%S)"
-
-pkill -TERM -x FlClash
-for i in 1 2 3 4 5 6 7 8; do pgrep -x FlClash >/dev/null || break; sleep 0.5; done
-
-python3 -c '
-import sqlite3, json, os, time
-db = os.path.expanduser("~/Library/Application Support/com.follow.clash/database.sqlite")
-profile_id = 370177860456943616   # replace with actual profile id
-script_id = 390000000000000001    # replace with actual script id
-conn = sqlite3.connect(db)
-cur = conn.cursor()
-cur.execute(
-    "INSERT OR REPLACE INTO scripts (id, label, last_update_time, url, \"order\") VALUES (?, ?, ?, NULL, 1)",
-    (script_id, "美国ISP 链式自动择优", int(time.time())),
-)
-cur.execute("SELECT selected_map FROM profiles WHERE id=?", (profile_id,))
-row = cur.fetchone()
-sm = json.loads(row[0]) if row and row[0] else {}
-sm["美国ISP"] = "🇺🇸美国ISP-自动容灾"
-sm["Google"] = "美国ISP"  # include when routing Google suite through US ISP
-cur.execute(
-    "UPDATE profiles SET extend_type=?, script_id=?, selected_map=? WHERE id=?",
-    ("script", script_id, json.dumps(sm, ensure_ascii=False), profile_id),
-)
-conn.commit()
-conn.close()
-'
-
-open -a FlClash
-sleep 5
-pgrep -fl FlClash
-```
-
----
-
-### Step 5: End-to-End Verification
-
-Run the live verification helper through FlClash's local mixed port (`127.0.0.1:7890`):
-
-```bash
-python3 scripts/verify_script.py verify-live \
+# 2. Verify live routing + auto-probe upstream ISP on IP mismatch
+python3 scripts/flclash_ctl.py verify-live \
   --proxy http://127.0.0.1:7890 \
-  --expected-ip <YOUR_ISP_EXIT_IP>
+  --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js"
+
+# 3. Optional standalone SOCKS5/HTTP handshake probe (direct & chained)
+python3 scripts/flclash_ctl.py probe-isp \
+  --script "$HOME/Library/Application Support/com.follow.clash/scripts/<script_id>.js" \
+  --via-proxy http://127.0.0.1:7890
 ```
 
-Verify:
-1. `chatgpt.com/cdn-cgi/trace` and `claude.ai/cdn-cgi/trace` (with `--http1.1`) both report `ip=<YOUR_ISP_EXIT_IP>` and `loc=US`.
-2. `www.google.com/generate_204` returns `HTTP 204` and `gemini.google.com` returns `HTTP 200`.
-3. General traffic (`api.ipify.org`) still exits via the normal subscription node (confirming bandwidth isolation).
-4. Remind the user: for CLI tools like **Claude Code**, keep FlClash **TUN / 虚拟网卡** enabled or export `http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890` in the shell.
+### Diagnostic Decision Tree
+
+```mermaid
+flowchart TD
+    Start["Symptom: US ISP Missing or Wrong Egress IP"] --> D["flclash_ctl.py diagnose"]
+    D --> C1{"scripts/<id>.js exists?"}
+    C1 -- "No" --> E1["FLC-E01: flclash_ctl.py restore"]
+    C1 -- "Yes" --> C2{"extend_type == script & config.yaml has group?"}
+    C2 -- "No" --> E2["FLC-E02/E03: flclash_ctl.py install (syncs UI rules + dry-run + restart)"]
+    C2 -- "Yes" --> L["flclash_ctl.py verify-live --script <js>"]
+    E1 --> L
+    E2 --> L
+    L --> C3{"Verdict == RESIDENTIAL_ISP?"}
+    C3 -- "Yes" --> OK["PASS: Residential US ISP Active & Isolated"]
+    C3 -- "No" --> P{"Auto probe-isp Result"}
+    P -- "AUTH_FAILED [1,1]" --> E4["FLC-E04: Upstream ISP expired / rotated / IP whitelist"]
+    P -- "UNREACHABLE" --> E5["FLC-E05: ISP endpoint down or transit unhealthy"]
+    P -- "PROTOCOL_MISMATCH" --> E6["FLC-E06: Switch socks5 <-> http in US_ISP_CONFIG"]
+    P -- "OK / OK_VIA_CHAIN_ONLY" --> E7["FLC-E07: ISP healthy; re-select 🇺🇸美国ISP-自动容灾 in FlClash"]
+```
 
 ---
 
-## Troubleshooting Quick Reference
+## Workflow 3: One-Click Recovery (Cleaner Wipe / UI Drift)
 
-| Symptom | Cause | Fix |
-| :--- | :--- | :--- |
-| `SOCKS5 (1 1)` or `HTTP 414 Proxy Authentication Failed` when testing ISP directly | ISP blocks Mainland China source IPs | Always test via chained overseas proxy (`dialer-proxy` / `127.0.0.1:7890`); also check ISP panel IP whitelist if still failing |
-| `loop is detected in ProxyGroup: [AI 美国ISP]` | Mutual reference between `美国ISP` and `AI`/`Google` | Remove `AI`/`Google` from `美国ISP`'s `proxies`; re-run `verify_script.py dry-run` |
-| High latency (~800ms+) on `🇺🇸美国静态住宅ISP` | `fallback` stuck on a slow/congested US node | Switch hidden transit group to `type: "url-test"` with `tolerance: 80` across all overseas nodes |
-| `curl: (16) Error in the HTTP2 framing layer` on trace check | Cloudflare HTTP/2 framing quirk with curl over proxy | Pass `--http1.1` to `curl` |
-| ChatGPT works in browser, Claude Code fails in terminal | System proxy active, TUN disabled, CLI ignores macOS system proxy | Enable FlClash `虚拟网卡 (TUN)` or export `http_proxy`/`https_proxy` |
-| Rules in FlClash UI **编辑全局规则** are enabled but hit `Match` / do not apply | Under `extend_type = script`, UI global rules may not merge into generated `config.yaml` (verify with `grep <pattern> config.yaml`) | Move those rules into `CUSTOM_TOP_RULES` at the top of the override script and restart FlClash |
-| Clicking **更新** on the FlClash dashboard | Re-fetches the airport YAML and automatically re-runs the bound override script | ISP node, `美国ISP` group, and rules are preserved; just confirm `美国ISP` still selects `🇺🇸美国静态住宅ISP` |
+If a macOS cleaner (e.g. Tencent Lemon) or FlClash UI global-rule edit flips `extend_type` back to `standard` or removes `scripts/<id>.js`:
+
+```bash
+# If persistence guard is installed:
+~/.config/flclash-persist/restore.sh
+# Or directly via CLI:
+python3 scripts/flclash_ctl.py restore
+```
+
+This restores any missing script from `~/.config/flclash-persist/scripts/`, losslessly syncs newly added enabled UI rules from SQLite into `CUSTOM_TOP_RULES` (or legacy `DIRECT_RULES`), enforces the `dry-run` gate, re-binds `extend_type = 'script'`, and restarts FlClash.
+
+---
+
+## Workflow 4: Persistence Vault & Auto-Heal Guard (macOS)
+
+Protects scripts and SQLite bindings from cache cleaners and UI mode resets using an out-of-tree vault (`~/.config/flclash-persist/`, `0700`/`0600`) and a zero-polling `launchd` `WatchPaths` agent (`database.sqlite`, `database.sqlite-wal`, `scripts/`):
+
+```bash
+# Install vault, initial WAL-safe backup, restore.sh, and load LaunchAgent
+python3 scripts/flclash_ctl.py guard install --profile-label "<label>"
+
+# Check status / force snapshot / pause / resume / uninstall
+python3 scripts/flclash_ctl.py guard status
+python3 scripts/flclash_ctl.py guard backup
+python3 scripts/flclash_ctl.py guard pause    # creates GUARD_DISABLED sentinel
+python3 scripts/flclash_ctl.py guard resume
+python3 scripts/flclash_ctl.py guard uninstall
+```
+
+---
+
+## Standardized Error-Code & Troubleshooting Matrix
+
+| Code | Signature | Root Cause | Action |
+| :--- | :--- | :--- | :--- |
+| **`FLC-E01`** | `scripts/<id>.js` missing or `<200B` | Cleaner app or profile reset deleted script | Run `flclash_ctl.py restore` (recovers from vault with `chmod 600`). |
+| **`FLC-E02`** | `profiles.extend_type = 'standard'` | UI global rule edit or post-cleanup reload reset mode | Run `flclash_ctl.py install` or `restore` (auto-syncs UI rules + restarts). |
+| **`FLC-E03`** | Enabled SQLite `rules` missing from JS | `script` mode ignores UI `rules` table | `flclash_ctl.py install` auto-migrates rules into `CUSTOM_TOP_RULES`. |
+| **`FLC-E04`** | `probe-isp` returns `AUTH_FAILED` (`SOCKS5 [1, 1]`) both direct & chained; `verify-live` shows `DEGRADED_US_FALLBACK` with airport ASN | **Silent fallback masked upstream ISP auth failure** (expired, quota exhausted, password rotated, or source-IP whitelist) | Do **not** rewrite FlClash config; verify credentials/expiry and disable source-IP whitelist in vendor panel, then re-run `probe-isp`. |
+| **`FLC-E05`** | `probe-isp` returns `UNREACHABLE` | ISP host/port down or transit proxy broken | Check `api.ipify.org` transit health and verify host/port in vendor panel. |
+| **`FLC-E06`** | `probe-isp` returns `PROTOCOL_MISMATCH` (`[5, 255]` or empty HTTP reply) | `US_ISP_CONFIG.type` (`socks5` vs `http`) mismatch | Switch `type` in `US_ISP_CONFIG`, run `dry-run`, and re-install. |
+| **`FLC-E07`** | `probe-isp` is `OK`, but `verify-live` shows airport IP | `美国ISP` selected a non-ISP node or fallback latched | Confirm `selected_map["美国ISP"]` is `🇺🇸美国ISP-自动容灾`. |
+| **`FLC-E08`** | `dry-run` fails (cycle / dangling ref / placeholder / non-US leak) | Mutual `ProxyGroup` reference or unedited template | Fix script before touching FlClash (`install`/`guard` refuse to proceed until `dry-run` exits `0`). |
+| **`FLC-E09`** | Sandbox `Operation not permitted`, `FlClashSocket` hang, or `ip-api.com` timeout | Tooling / environment trap | Use `BypassSandbox: true`, never `curl` `FlClashSocket`, rely on `flclash_ctl.py` (`ipinfo.io` + `--http1.1`). |
+
+> **CLI Tool Reminder**: For **Claude Code** or terminal tools, keep FlClash **TUN / 虚拟网卡** enabled or export `http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890`.
