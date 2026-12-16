@@ -10,7 +10,7 @@ description: >-
   or dedicated US ISP routing in FlClash.
 ---
 
-# FlClash Static Residential US ISP Chain Proxy (v1.3)
+# FlClash Static Residential US ISP Chain Proxy (v1.4)
 
 Configure, diagnose, recover, and persistently guard FlClash to route AI & Google traffic (ChatGPT, Claude Code, Gemini, Antigravity, Google Auth/Billing & suite) through a **static residential US ISP proxy** chained behind **multi-tier trans-Pacific overseas transit pools (`dialer-proxy`)** with end-to-end HTTP CONNECT + SOCKS5 dual-stack `url-test` optimization, a unified pure-stdlib CLI (`scripts/flclash_ctl.py`), and an out-of-tree macOS LaunchAgent persistence vault (`~/.config/flclash-persist/`).
 
@@ -53,7 +53,7 @@ ChatGPT / Claude Code / Gemini / Antigravity (all backends) / Google Auth & Bill
    ```bash
    python3 scripts/flclash_ctl.py diagnose --profile-label "<label>"
    ```
-3. **Prepare override script**: Copy [resources/us-isp-chain.template.js](./resources/us-isp-chain.template.js) to `<FlClashDataDir>/scripts/<script_id>.js` (e.g. `390000000000000001.js`), fill in `US_ISP_CONFIG`, and `chmod 600`.
+3. **Prepare override script**: Copy [resources/us-isp-chain.template.js](./resources/us-isp-chain.template.js) (multi-region airport subscriptions) or [resources/vps-us-isp-chain.template.js](./resources/vps-us-isp-chain.template.js) (self-hosted single/multi-node VPS subscriptions) to `<FlClashDataDir>/scripts/<script_id>.js` (e.g. `390000000000000001.js`), fill in `US_ISP_CONFIG`, and `chmod 600`.
 4. **Dry-run gate** (enforces syntax, 0 cycles, 0 dangling refs, 0 unreplaced placeholders, US-only purity):
    ```bash
    python3 scripts/flclash_ctl.py dry-run \
@@ -82,8 +82,8 @@ ChatGPT / Claude Code / Gemini / Antigravity (all backends) / Google Auth & Bill
 Whenever the user reports that `美国ISP` disappeared, rules stopped matching, or AI egress IP is wrong:
 
 ```bash
-# 1. Inspect all 5 layers (process, SQLite drift + backup diff, script & unsynced rules, cleaner logs, persistence guard)
-python3 scripts/flclash_ctl.py diagnose
+# 1. Inspect all 5 layers (single profile or --all guarded profiles, incl. guard.log FLC-E11 scan)
+python3 scripts/flclash_ctl.py diagnose --all
 
 # 2. Verify live routing + auto-probe upstream ISP on IP mismatch
 python3 scripts/flclash_ctl.py verify-live \
@@ -136,11 +136,15 @@ This restores any missing script from `~/.config/flclash-persist/scripts/`, loss
 
 ## Workflow 4: Persistence Vault & Auto-Heal Guard (macOS)
 
-Protects scripts and SQLite bindings from cache cleaners and UI mode resets using an out-of-tree vault (`~/.config/flclash-persist/`, `0700`/`0600`) and a zero-polling `launchd` `WatchPaths` agent (`database.sqlite`, `database.sqlite-wal`, `scripts/`):
+Protects scripts and SQLite bindings from cache cleaners and UI mode/rule resets using an out-of-tree vault (`~/.config/flclash-persist/`, `0700`/`0600`) and a zero-polling `launchd` `WatchPaths` agent (`database.sqlite`, `database.sqlite-wal`, `config.yaml`, `scripts/`), with multi-profile support (`extra_profiles`) and `launchd` `PATH` injection:
 
 ```bash
 # Install vault, initial WAL-safe backup, restore.sh, and load LaunchAgent
 python3 scripts/flclash_ctl.py guard install --profile-label "<label>"
+
+# Register or remove additional guarded profiles (e.g., self-hosted VPS profile alongside airport profile)
+python3 scripts/flclash_ctl.py guard add-profile --profile-label "<extra_label>"
+python3 scripts/flclash_ctl.py guard remove-profile --profile-label "<extra_label>"
 
 # Check status / force snapshot / pause / resume / uninstall
 python3 scripts/flclash_ctl.py guard status
@@ -157,14 +161,15 @@ python3 scripts/flclash_ctl.py guard uninstall
 | Code | Signature | Root Cause | Action |
 | :--- | :--- | :--- | :--- |
 | **`FLC-E01`** | `scripts/<id>.js` missing or `<200B` | Cleaner app or profile reset deleted script | Run `flclash_ctl.py restore` (recovers from vault with `chmod 600`). |
-| **`FLC-E02`** | `profiles.extend_type = 'standard'` | UI global rule edit or post-cleanup reload reset mode | Run `flclash_ctl.py install` or `restore` (auto-syncs UI rules + restarts). |
-| **`FLC-E03`** | Enabled SQLite `rules` missing from JS | `script` mode ignores UI `rules` table | `flclash_ctl.py install` auto-migrates rules into `CUSTOM_TOP_RULES`. |
+| **`FLC-E02`** | `profiles.extend_type = 'standard'` OR active `config.yaml` missing `美国ISP` | UI global rule edit bypassed JS override and regenerated `config.yaml` in standard mode | Run `flclash_ctl.py install` or `restore` (v1.4 LaunchAgent watches `config.yaml` + `currentProfileId` and auto-heals within ~15s). |
+| **`FLC-E03`** | Enabled SQLite `rules` (`rule_action`/`rule_target`/`disabled_rules`) out of sync with JS `SYNCED_UI_RULES` | Adding, editing, disabling, or deleting rules in FlClash UI drifted from script | `flclash_ctl.py install` / v1.4 `guard` declaratively syncs `BEGIN:SYNCED_UI_RULES..END:SYNCED_UI_RULES` with automatic `dry-run` failure rollback. |
 | **`FLC-E04`** | `probe-isp` returns `AUTH_FAILED` (`SOCKS5 [1, 1]`) both direct & chained; `verify-live` shows `DEGRADED_US_FALLBACK` with airport ASN | **Silent fallback masked upstream ISP auth failure** (expired, quota exhausted, password rotated, or source-IP whitelist) | Do **not** rewrite FlClash config; verify credentials/expiry and disable source-IP whitelist in vendor panel, then re-run `probe-isp`. |
 | **`FLC-E05`** | `probe-isp` returns `UNREACHABLE` | ISP host/port down or transit proxy broken | Check `api.ipify.org` transit health and verify host/port in vendor panel. |
 | **`FLC-E06`** | `probe-isp` returns `PROTOCOL_MISMATCH` (`[5, 255]` or empty HTTP reply) | `US_ISP_CONFIG.type` (`socks5` vs `http`) mismatch | Switch `type` in `US_ISP_CONFIG`, run `dry-run`, and re-install. |
 | **`FLC-E07`** | `probe-isp` is `OK`, but `verify-live` shows airport IP | `美国ISP` selected a non-ISP node or fallback latched | Confirm `selected_map["美国ISP"]` is `🇺🇸美国ISP-自动容灾`. |
 | **`FLC-E08`** | `dry-run` fails (cycle / dangling ref / placeholder / non-US leak) | Mutual `ProxyGroup` reference or unedited template | Fix script before touching FlClash (`install`/`guard` refuse to proceed until `dry-run` exits `0`). |
 | **`FLC-E09`** | Sandbox `Operation not permitted`, `FlClashSocket` hang, or `ip-api.com` timeout | Tooling / environment trap | Use `BypassSandbox: true`, never `curl` `FlClashSocket`, rely on `flclash_ctl.py` (`ipinfo.io` + `--http1.1`). |
-| **`FLC-E10`** | `🇺🇸美国静态住宅ISP-HTTP最优` times out (~3000ms `<EOF>`) while `SOCKS5最优` works | Airport exit servers enable outbound plaintext HTTP sniffing/auditing (`destOverride: http`), hijacking `HTTP CONNECT` | Keep `🇺🇸美国ISP-自动容灾` (auto-falls through to `SOCKS5最优` cleanly) or configure `CUSTOM_VPS_TRANSIT` with a self-hosted US West VPS to unlock 1-RTT `HTTP CONNECT`. |
+| **`FLC-E10`** | `🇺🇸美国静态住宅ISP-HTTP最优` times out (~3000ms `<EOF>`) while `SOCKS5最优` works | Airport exit servers enable outbound plaintext HTTP sniffing/auditing (`destOverride: http`), hijacking `HTTP CONNECT` | Keep `🇺🇸美国ISP-自动容灾` (auto-falls through to `SOCKS5最优` cleanly) or configure `CUSTOM_VPS_TRANSIT` / `vps-us-isp-chain.template.js` with a self-hosted VPS to unlock 1-RTT `HTTP CONNECT`. |
+| **`FLC-E11`** | `guard.log` shows `Auto-heal failed: [Errno 2] No such file or directory: 'node'` | macOS `launchd` minimal default `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`) omitted `node` binary | Re-run `flclash_ctl.py guard install` (v1.4 injects `EnvironmentVariables.PATH` into plist and probes `~/.local/bin`, Homebrew, and `~/.nvm` in `_find_node_bin()`). |
 
 > **TUN & QUIC Best Practice**: For **Antigravity** (Go language server / gRPC) and **Claude Code**, keep FlClash **TUN / 虚拟网卡 ON and System Proxy OFF** (avoid dual-enabling on macOS), and retain the top rule `AND,((DST-PORT,443),(NETWORK,UDP)),REJECT` to prevent QUIC stalls and UDP fallback leaks.

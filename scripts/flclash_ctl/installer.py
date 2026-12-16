@@ -85,17 +85,36 @@ def install_or_restore(
     bak_path = os.path.join(cdir, "backups", f"database.sqlite.bak.{ts}")
     safe_sqlite_backup(db_path, bak_path)
 
-    # 2. Lossless UI rules sync
+    # 2. Lossless declarative UI rules sync (with snapshot for rollback on dry-run failure)
+    with open(target_script, "r", encoding="utf-8") as f:
+        orig_script_content = f.read()
+
     synced_count = 0
     synced_rules = []
     if sync_rules:
-        synced_count, synced_rules = sync_ui_rules_into_script(db_path, target_script)
+        synced_count, synced_rules = sync_ui_rules_into_script(
+            db_path, target_script, profile_id=pid
+        )
 
     # 3. Mandatory dry-run gate BEFORE touching FlClash or SQLite
     profile_yaml = os.path.join(cdir, "profiles", f"{pid}.yaml")
     if os.path.isfile(profile_yaml):
-        ok, dry_rep = run_dry_run(profile_yaml, target_script, allow_placeholders=False)
+        def _rollback_script() -> None:
+            if sync_rules and synced_count > 0:
+                with open(target_script, "w", encoding="utf-8") as f:
+                    f.write(orig_script_content)
+                try:
+                    os.chmod(target_script, 0o600)
+                except OSError:
+                    pass
+
+        try:
+            ok, dry_rep = run_dry_run(profile_yaml, target_script, allow_placeholders=False)
+        except Exception:
+            _rollback_script()
+            raise
         if not ok:
+            _rollback_script()
             print_dry_run_report(dry_rep)
             raise RuntimeError("Aborted install/restore: dry-run validation failed.")
 

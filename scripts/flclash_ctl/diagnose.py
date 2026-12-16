@@ -12,9 +12,10 @@ from .env import (
     DEFAULT_LABEL,
     connect_sqlite_ro,
     find_profile,
-    find_unsynced_ui_rules,
+    get_active_profile_id,
     get_clash_dir,
     get_persist_dir,
+    get_ui_rules_drift,
     is_flclash_running,
     parse_js_config,
 )
@@ -61,6 +62,26 @@ def _latest_backup_extend_type(clash_dir: str, profile_id: int) -> Optional[Dict
     except Exception:
         pass
     return None
+
+
+def _scan_guard_failures(persist_dir: str) -> List[str]:
+    """Return unresolved Auto-heal failures from guard.log (since last successful heal/backup)."""
+    log_path = os.path.join(persist_dir, "guard.log")
+    if not os.path.isfile(log_path):
+        return []
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = f.readlines()[-30:]
+    except OSError:
+        return []
+    unresolved: List[str] = []
+    for line in lines:
+        s = line.strip()
+        if "Auto-heal failed" in s:
+            unresolved.append(s)
+        elif "Healed profile" in s or "WAL-safe backup complete" in s:
+            unresolved.clear()
+    return unresolved
 
 
 def _launchd_status(label: str = DEFAULT_LABEL) -> Dict[str, Any]:
@@ -130,6 +151,7 @@ def run_diagnose(
 
     js_summary: Dict[str, Any] = {}
     unsynced_rules: List[str] = []
+    stale_synced_rules: List[str] = []
     target_group = "美国ISP"
     if script_exists and script_size >= 200:
         meta = parse_js_config(script_path)
@@ -142,7 +164,11 @@ def run_diagnose(
             "group_us_isp": target_group,
             "placeholders_found": meta["placeholders_found"],
         }
-        unsynced_rules = find_unsynced_ui_rules(db_path, script_path)
+        drift = get_ui_rules_drift(
+            db_path, script_path, profile_id=profile["id"] if profile else None
+        )
+        unsynced_rules = drift["added"]
+        stale_synced_rules = drift["removed"]
     else:
         findings.append(
             {
@@ -161,12 +187,17 @@ def run_diagnose(
             }
         )
 
-    if unsynced_rules:
+    if unsynced_rules or stale_synced_rules:
+        parts = []
+        if unsynced_rules:
+            parts.append(f"{len(unsynced_rules)} unsynced: {unsynced_rules}")
+        if stale_synced_rules:
+            parts.append(f"{len(stale_synced_rules)} stale: {stale_synced_rules}")
         findings.append(
             {
                 "code": "FLC-E03",
                 "severity": "MEDIUM",
-                "message": f"{len(unsynced_rules)} enabled UI rule(s) not synced into script: {unsynced_rules}",
+                "message": f"UI rules out of sync with script ({'; '.join(parts)})",
             }
         )
 
@@ -179,14 +210,19 @@ def run_diagnose(
             }
         )
 
+    active_pid = get_active_profile_id()
+    is_active_profile = (
+        active_pid is None or not profile or int(active_pid) == int(profile["id"])
+    )
     config_has_group = False
-    if os.path.isfile(cfg_yaml):
+    config_yaml_checked = "checked" if is_active_profile else "skipped(inactive_profile)"
+    if is_active_profile and os.path.isfile(cfg_yaml):
         try:
             with open(cfg_yaml, "r", encoding="utf-8", errors="ignore") as f:
                 config_has_group = target_group in f.read()
         except OSError:
             pass
-    if not config_has_group:
+    if is_active_profile and not config_has_group:
         findings.append(
             {
                 "code": "FLC-E02",
@@ -195,8 +231,17 @@ def run_diagnose(
             }
         )
 
-    # Layer 4: Cleaner logs
+    # Layer 4: Cleaner logs & unresolved guard failures (FLC-E11)
     cleaner_hits = _scan_cleaner_logs()
+    guard_failures = _scan_guard_failures(pdir)
+    if guard_failures:
+        findings.append(
+            {
+                "code": "FLC-E11",
+                "severity": "HIGH",
+                "message": f"Unresolved background guard failure(s) in guard.log (check launchd PATH/node): {guard_failures[-1]}",
+            }
+        )
 
     # Layer 5: Persistence vault & LaunchAgent
     vault_cfg = os.path.join(pdir, "config.json")
@@ -208,6 +253,7 @@ def run_diagnose(
         "vault_script_exists": bool(vault_script and os.path.isfile(vault_script)),
         "guard_disabled": os.path.exists(os.path.join(pdir, "GUARD_DISABLED")),
         "launchd": _launchd_status(),
+        "unresolved_guard_failures": guard_failures,
     }
 
     return {
@@ -216,6 +262,7 @@ def run_diagnose(
         "layer1_env": layer1,
         "layer2_sqlite": {
             "profile": profile,
+            "active_profile_id": active_pid,
             "scripts": scripts_rows,
             "rules_count": rules_count,
             "latest_backup": backup_diff,
@@ -227,11 +274,58 @@ def run_diagnose(
             "mode": script_mode,
             "summary": js_summary,
             "unsynced_ui_rules": unsynced_rules,
+            "stale_synced_ui_rules": stale_synced_rules,
+            "config_yaml_checked": config_yaml_checked,
             "config_yaml_has_target_group": config_has_group,
         },
         "layer4_cleaner_logs": cleaner_hits,
         "layer5_persistence": layer5,
     }
+
+
+def run_diagnose_all(
+    clash_dir: Optional[str] = None,
+    persist_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run diagnose across all guarded profiles registered in config.json."""
+    pdir = get_persist_dir(persist_dir)
+    cfg_path = os.path.join(pdir, "config.json")
+    targets: List[Dict[str, Any]] = []
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            if cfg.get("profile_id"):
+                targets.append({"profile_id": int(cfg["profile_id"]), "label": cfg.get("profile_label")})
+            for extra in cfg.get("extra_profiles") or []:
+                if isinstance(extra, dict) and extra.get("profile_id"):
+                    targets.append({"profile_id": int(extra["profile_id"]), "label": extra.get("profile_label")})
+        except Exception:
+            pass
+    if not targets:
+        rep = run_diagnose(clash_dir=clash_dir, persist_dir=persist_dir)
+        return {"healthy": rep["healthy"], "profiles": [rep]}
+
+    reports = [
+        run_diagnose(
+            clash_dir=clash_dir,
+            persist_dir=persist_dir,
+            profile_id=t["profile_id"],
+        )
+        for t in targets
+    ]
+    return {
+        "healthy": all(r["healthy"] for r in reports),
+        "profiles": reports,
+    }
+
+
+def print_diagnose_all_report(summary: Dict[str, Any]) -> None:
+    overall = "HEALTHY" if summary["healthy"] else "ISSUES FOUND"
+    print(f"=== FlClash US ISP Multi-Profile Diagnose ({len(summary['profiles'])} profiles): {overall} ===")
+    for rep in summary["profiles"]:
+        print("")
+        print_diagnose_report(rep)
 
 
 def print_diagnose_report(rep: Dict[str, Any]) -> None:
@@ -253,7 +347,7 @@ def print_diagnose_report(rep: Dict[str, Any]) -> None:
     l3 = rep["layer3_script"]
     print(
         f"3. Script & YAML : exists={l3['exists']} size={l3['size']} mode={l3['mode']} "
-        f"config_has_group={l3['config_yaml_has_target_group']}"
+        f"config_has_group={l3['config_yaml_has_target_group']} ({l3.get('config_yaml_checked', 'checked')})"
     )
     if l3.get("summary"):
         print(f"   ISP Metadata  : {json.dumps(l3['summary'], ensure_ascii=False)}")

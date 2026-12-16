@@ -1,14 +1,32 @@
 """Dry-run JS override script validation: syntax, cycles, placeholders, dangling refs, US purity."""
 
+import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 
 from .env import BUILTIN_TARGETS, parse_js_config
 
 US_NODE_RE = re.compile(r"🇺🇸|美国|(?<![A-Za-z])US(?![A-Za-z])", re.I)
+
+
+def _find_node_bin() -> str:
+    found = shutil.which("node")
+    if found:
+        return found
+    candidates = [
+        os.path.expanduser("~/.local/bin/node"),
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+    ]
+    candidates.extend(sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/node")), reverse=True))
+    for cand in candidates:
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return "node"
 
 
 def _load_yaml(path: str) -> Dict[str, Any]:
@@ -90,7 +108,7 @@ def run_dry_run(
         "process.stdout.write(JSON.stringify(out));\n"
     )
     proc = subprocess.run(
-        ["node", "-e", node_code, script_path],
+        [_find_node_bin(), "-e", node_code, script_path],
         input=json.dumps(cfg),
         text=True,
         capture_output=True,

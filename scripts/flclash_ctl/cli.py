@@ -6,12 +6,19 @@ import sys
 from typing import List, Optional
 
 from . import __version__
-from .diagnose import print_diagnose_report, run_diagnose
+from .diagnose import (
+    print_diagnose_all_report,
+    print_diagnose_report,
+    run_diagnose,
+    run_diagnose_all,
+)
 from .dry_run import print_dry_run_report, run_dry_run
 from .guard import (
+    guard_add_profile,
     guard_backup,
     guard_install,
     guard_pause,
+    guard_remove_profile,
     guard_run,
     guard_status,
     guard_uninstall,
@@ -57,6 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_diag.add_argument("--persist-dir", default=None, help="Override persistence vault directory")
     p_diag.add_argument("--profile-id", type=int, default=None, help="Target profile ID")
     p_diag.add_argument("--profile-label", default=None, help="Target profile label (e.g. bigme)")
+    p_diag.add_argument("--all", action="store_true", dest="diagnose_all", help="Diagnose all guarded profiles")
     p_diag.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
 
     # install
@@ -84,6 +92,18 @@ def build_parser() -> argparse.ArgumentParser:
     g_inst.add_argument("--script-id", type=int, default=None)
     g_inst.add_argument("--clash-dir", default=None)
     g_inst.add_argument("--persist-dir", default=None)
+
+    g_add = gsub.add_parser("add-profile", help="Add an additional guarded profile to extra_profiles")
+    g_add.add_argument("--profile-id", type=int, default=None)
+    g_add.add_argument("--profile-label", default=None)
+    g_add.add_argument("--script-id", type=int, default=None)
+    g_add.add_argument("--label", default=None, dest="script_label")
+    g_add.add_argument("--persist-dir", default=None)
+
+    g_rem = gsub.add_parser("remove-profile", help="Remove an extra guarded profile from config.json")
+    g_rem.add_argument("--profile-id", type=int, default=None)
+    g_rem.add_argument("--profile-label", default=None)
+    g_rem.add_argument("--persist-dir", default=None)
 
     for name in ("uninstall", "status", "run", "backup", "pause", "resume"):
         gp = gsub.add_parser(name)
@@ -141,6 +161,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if rep.get("verdict") in ("OK", "OK_VIA_CHAIN_ONLY") else 1
 
     if args.cmd == "diagnose":
+        if args.diagnose_all:
+            rep = run_diagnose_all(
+                clash_dir=args.clash_dir,
+                persist_dir=args.persist_dir,
+            )
+            if args.as_json:
+                print(json.dumps(rep, ensure_ascii=False, indent=2))
+            else:
+                print_diagnose_all_report(rep)
+            return 0 if rep["healthy"] else 1
         rep = run_diagnose(
             clash_dir=args.clash_dir,
             persist_dir=args.persist_dir,
@@ -178,6 +208,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                 profile_label=args.profile_label,
                 script_id=args.script_id,
                 clash_dir=args.clash_dir,
+                persist_dir=args.persist_dir,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if gcmd == "add-profile":
+            res = guard_add_profile(
+                profile_id=args.profile_id,
+                profile_label=args.profile_label,
+                script_id=args.script_id,
+                script_label=args.script_label,
+                persist_dir=args.persist_dir,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if gcmd == "remove-profile":
+            res = guard_remove_profile(
+                profile_id=args.profile_id,
+                profile_label=args.profile_label,
                 persist_dir=args.persist_dir,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
